@@ -156,7 +156,7 @@ impl Server {
         }
         let initialize_data = InitializeResult {
             server_info: Some(ServerInfo {
-                name: "Odoo Language Server".to_string(),
+                name: "Odoo Language Server Enhance".to_string(),
                 version: Some(EXTENSION_VERSION.to_string())
             }),
             capabilities: ServerCapabilities {

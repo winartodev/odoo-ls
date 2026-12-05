@@ -1337,8 +1337,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "odoo_ls_server"
-version = "1.6.2"
+name = "odoo_ls_server_enhance"
+version = "1.6.2-enhance"
 dependencies = [
  "anstream",
  "assert_fs",

@@ -679,7 +679,7 @@ impl SyncOdoo {
 
     fn build_modules(session: &mut SessionInfo) {
         let Some(addons_symbol) = session.sync_odoo.addons_namespace() else {
-            let message = S!("OdooLS: Unable to find 'odoo/addons'. Check the addons_paths in your config or your file structure. Skipping addons loading...");
+            let message = S!("OdooLS Enhance: Unable to find 'odoo/addons'. Check the addons_paths in your config or your file structure. Skipping addons loading...");
             warn!("{}", message);
             session.show_message(MessageType::WARNING, message);
             return;
