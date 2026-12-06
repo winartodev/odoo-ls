@@ -5,6 +5,7 @@ mod self_propagation_tests;
 mod test_arch_eval_hooks;
 mod test_completion;
 mod test_config_param;
+mod test_context_key;
 mod test_controller;
 mod test_env_attributes;
 mod test_env_subscript;

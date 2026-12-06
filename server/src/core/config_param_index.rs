@@ -136,7 +136,7 @@ impl SyncOdoo {
         }).collect()
     }
 
-    fn config_param_module_visible(&self, caller: ModuleKey, owner: ModuleKey, scope: ConfigParamScope) -> bool {
+    pub(crate) fn config_param_module_visible(&self, caller: ModuleKey, owner: ModuleKey, scope: ConfigParamScope) -> bool {
         if caller == owner {
             return true;
         }

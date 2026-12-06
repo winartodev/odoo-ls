@@ -3,10 +3,11 @@ use crate::{
 };
 use crate::{
     core::{
+        context_key_index::{self, ContextKeyEntry, ContextKeySide},
         data_hooks,
         diagnostics::{create_diagnostic, DiagnosticCode},
         odoo::SyncOdoo,
-        symbols::{Buildable, symbol_keys::XmlFileKey},
+        symbols::{Buildable, symbol_keys::{SourceFileKey, XmlFileKey}},
     },
 };
 use lsp_types::Diagnostic;
@@ -47,6 +48,13 @@ impl XmlArchBuilder {
             self.load_frontend_data(session, node, &mut diagnostics);
         } else {
             self.load_odoo_openerp_data(session, node, &mut diagnostics);
+        }
+        if self.is_in_main_ep {
+            let file: SourceFileKey = self.xml_symbol.into();
+            let entries = context_key_index::collect_xml_entries(node).into_iter()
+                .map(|(key, range)| ContextKeyEntry { key, side: ContextKeySide::Set, file, range })
+                .collect();
+            session.sync_odoo.set_context_keys(file, entries);
         }
         session.st_mut()[self.xml_symbol].set_build_status(BuildSteps::ARCH, BuildStatus::DONE);
         session.file_mgr_mut()[file_info].replace_diagnostics(DiagnosticSource::XML_ARCH, diagnostics);

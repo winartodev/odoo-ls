@@ -15,6 +15,7 @@ use crate::core::symbols::symbol_keys::{ClassKey, ModuleKey, SourceFileKey, Symb
 use crate::core::symbols::storage::SymbolTable;
 use crate::features::ast_utils::AstUtils;
 use crate::features::config_param::ConfigParamFeature;
+use crate::features::context_key::ContextKeyFeature;
 use crate::features::features_utils::FeaturesUtils;
 use crate::threads::SessionInfo;
 use crate::tree::OYarnExt;
@@ -66,7 +67,7 @@ impl CompletionFeature {
         let is_completion_invoked = completion_context.as_ref().is_none_or(|context| {
             context.trigger_kind == lsp_types::CompletionTriggerKind::INVOKED
         });
-        complete_vec_stmt(ast, session, file_symbol, offset).or_else(|| {
+        ContextKeyFeature::complete(session, file_symbol, file_info, offset).or_else(|| complete_vec_stmt(ast, session, file_symbol, offset)).or_else(|| {
             if is_completion_invoked {
                 // Only complete names on empty result if invoked manually not with trigger character
                 // This avoid autocompleting on every dot or parenthesis or comma, which is not always wanted

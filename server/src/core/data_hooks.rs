@@ -103,6 +103,11 @@ static file_unload_hooks: LazyLock<Vec<FileUnloadHook>> = LazyLock::new(|| {
         func: |session, file| {
             session.sync_odoo.remove_config_param_source(file);
         },
+    }, FileUnloadHook {
+        // Hook: Remove context keys when data file is unloaded
+        func: |session, file| {
+            session.sync_odoo.remove_context_key_source(file);
+        },
     }]
 });
 

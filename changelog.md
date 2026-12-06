@@ -9,6 +9,7 @@
 - Starting without any workspace folder now shows an explicit error asking to open a folder with `odools.toml` and `odoo.conf`.
 - `scripts/odoo_conf_to_odools.py --check` validates `odoo.conf` against `odools.toml` for CI.
 - Add completion, go to definition and references for the keys of `ir.config_parameter` (`get_param`, `set_param`, `get_/set_` bool/int/str, `config_parameter=` on fields, and XML records).
+- Add completion, go to definition and references for the keys of the Odoo context (`context.get('key')`, `ctx['key']`, `depends_context`, `with_context(...)`, dict contexts, `context=` on fields, and `context` attributes in XML).
 
 ## [1.6.2] - 2026/11/04 - Fixes
 

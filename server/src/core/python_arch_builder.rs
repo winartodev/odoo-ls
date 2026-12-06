@@ -14,6 +14,7 @@ use crate::constants::{
 };
 use crate::core::build_scheduler::BuildScheduler;
 use crate::core::config_param_index::{ConfigParamEntry, collect_python_entries};
+use crate::core::context_key_index::{self, ContextKeyEntry};
 use crate::core::entry_point::EntryPointKey;
 use crate::core::evaluation::{Evaluation, EvaluationValue};
 use crate::core::file_mgr::FileInfoKey;
@@ -149,6 +150,11 @@ impl PythonArchBuilder {
                     .map(|(key, side, range)| ConfigParamEntry { key, side, file: self.file, range })
                     .collect();
                 session.sync_odoo.set_config_params(self.file, entries);
+                let context_entries = context_key_index::collect_python_entries(ast).into_iter()
+                    .filter(|(key, _, _)| !key.trim().is_empty())
+                    .map(|(key, side, range)| ContextKeyEntry { key, side, file: self.file, range })
+                    .collect();
+                session.sync_odoo.set_context_keys(self.file, context_entries);
             }
             session.current_noqa = old_noqa;
             session.noqas_stack = old_stack_noqa;
@@ -159,6 +165,7 @@ impl PythonArchBuilder {
             }
         } else if self.file_mode {
             session.sync_odoo.remove_config_param_source(self.file);
+            session.sync_odoo.remove_context_key_source(self.file);
             session.st_mut().set_build_status(self.sym_stack[0].unwrap_buildable_key(), BuildSteps::ARCH, BuildStatus::DONE);
             if matches!(symbol, SymbolKey::Module(_)) {
                 //even if there is no __init__.py, we need to go to rebuild_arch and validation to validate the manifest

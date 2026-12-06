@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="action_ck" model="ir.actions.act_window">
+        <field name="name">Context key action</field>
+        <field name="res_model">res.partner</field>
+        <field name="context">{'ck_xml_field': True, 'ck_xml_field_2': 1}</field>
+    </record>
+    <record id="view_ck" model="ir.ui.view">
+        <field name="name">context.key.view</field>
+        <field name="model">res.partner</field>
+        <field name="arch" type="xml">
+            <form>
+                <button name="action_x" type="object" context="{'ck_xml_attr': True}"/>
+            </form>
+        </field>
+    </record>
+</odoo>

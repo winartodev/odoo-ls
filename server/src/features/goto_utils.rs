@@ -8,6 +8,7 @@ use crate::constants::PackageType;
 use crate::core::file_mgr::FileInfoKey;
 use crate::core::symbols::symbol_keys::{ModuleKey, SourceFileKey};
 use crate::features::config_param::ConfigParamFeature;
+use crate::features::context_key::ContextKeyFeature;
 use crate::features::features_utils::{FeaturesUtils, SegmentPick, StringResolution};
 use crate::utils::HashSet;
 use crate::{
@@ -165,6 +166,9 @@ impl GotoUtils {
             return vec![];
         };
         if let Some(sources) = ConfigParamFeature::definition_sources(session, file_symbol, file_info, offset) {
+            return sources;
+        }
+        if let Some(sources) = ContextKeyFeature::definition_sources(session, file_symbol, file_info, offset) {
             return sources;
         }
         let (analyse_ast_result, _range, expr, string_ctx) = AstUtils::get_symbols(session, &py_ast, file_symbol, offset as u32);

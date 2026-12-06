@@ -4,6 +4,7 @@ use crate::core::component_mgr::ComponentMgr;
 use crate::core::diagnostics::{create_diagnostic, DiagnosticCode};
 use crate::core::entry_point::{EntryPointKey, EntryPointType};
 use crate::core::config_param_index::ConfigParamEntry;
+use crate::core::context_key_index::ContextKeyEntry;
 use crate::core::file_mgr::{AstKind, FileInfo, PreloadedFile};
 use crate::core::js_module_scope;
 use crate::core::module_load_order::sort_by_load_order;
@@ -199,6 +200,7 @@ pub struct SyncOdoo {
     pub deferred_subfunc_invalidation: Option<FifoWeakHashSet<SourceFileKey>>, // None = eager (default)
     languages_by_source: WeakMap<SourceFileKey, HashSet<String>>,
     pub(crate) config_params_by_source: WeakMap<SourceFileKey, Vec<ConfigParamEntry>>,
+    pub(crate) context_keys_by_source: WeakMap<SourceFileKey, Vec<ContextKeyEntry>>,
     language_dependents: WeakSet<SymbolKey>,
     pre_parse_cache: Option<Arc<PreParseCache>>, // used by `build_modules`
 
@@ -259,6 +261,7 @@ impl SyncOdoo {
             typeshed_weak_cache: TypeshedWeakReferences::new(),
             languages_by_source: WeakMap::new(),
             config_params_by_source: WeakMap::new(),
+            context_keys_by_source: WeakMap::new(),
             language_dependents: WeakSet::new(),
             deferred_subfunc_invalidation: None,
             pre_parse_cache: None,
@@ -287,6 +290,7 @@ impl SyncOdoo {
         session.sync_odoo.watched_file_updates = 0;
         session.sync_odoo.languages_by_source = WeakMap::new();
         session.sync_odoo.config_params_by_source = WeakMap::new();
+        session.sync_odoo.context_keys_by_source = WeakMap::new();
         session.sync_odoo.language_dependents = WeakSet::new();
         session.sync_odoo.tsserver_bridge = None;
         //drop all entries, except entries of opened files

@@ -26,6 +26,7 @@ use ruff_python_ast::{
     StmtRaise, StmtReturn, StmtTry, StmtTypeAlias, StmtWith,
 };
 use crate::features::config_param::ConfigParamFeature;
+use crate::features::context_key::ContextKeyFeature;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use tracing::error;
 use crate::utils::HashSet;
@@ -66,6 +67,9 @@ impl ReferenceFeature {
         if ast_kind == AstKind::PythonAst {
             let offset = session.file_mgr()[file_info].position_to_offset(line, character, session.sync_odoo.encoding);
             if let Some(locations) = ConfigParamFeature::references(session, file_symbol, file_info, offset) {
+                return Some(locations);
+            }
+            if let Some(locations) = ContextKeyFeature::references(session, file_symbol, file_info, offset) {
                 return Some(locations);
             }
         }
