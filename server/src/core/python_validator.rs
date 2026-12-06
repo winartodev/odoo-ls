@@ -14,6 +14,7 @@ use crate::core::symbols::storage::xml::xml_field_symbol::XmlFieldName;
 use crate::core::symbols::symbol_keys::{ClassKey, ModelSymbolKey, ModuleKey, PythonBuildableSymbolKey, SourceFileKey, SymbolKey};
 use crate::{constants::*, oyarn};
 use crate::core::symbols::{ModuleSymbol};
+use crate::features::decimal_precision::DecimalPrecisionFeature;
 use crate::threads::SessionInfo;
 use crate::utils::{PathSanitizer as _};
 use crate::S;
@@ -791,6 +792,7 @@ impl PythonValidator {
         let (_, diags) = Evaluation::eval_from_ast(session, expr, *self.sym_stack.last().unwrap(), max_infer, false, &mut deps);
         session.sync_odoo.symbol_table.insert_dependencies(self.file, &deps, BuildSteps::VALIDATION);
         self.diagnostics.extend(diags);
+        self.diagnostics.extend(DecimalPrecisionFeature::validate_expr(session, self.file, expr));
     }
 
     fn visit_type_alias(&mut self, session: &mut SessionInfo<'_>, stmt_type_alias: &StmtTypeAlias) {

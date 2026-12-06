@@ -16,6 +16,7 @@ use crate::core::symbols::storage::SymbolTable;
 use crate::features::ast_utils::AstUtils;
 use crate::features::config_param::ConfigParamFeature;
 use crate::features::context_key::ContextKeyFeature;
+use crate::features::decimal_precision::DecimalPrecisionFeature;
 use crate::features::features_utils::FeaturesUtils;
 use crate::threads::SessionInfo;
 use crate::tree::OYarnExt;
@@ -48,6 +49,7 @@ pub enum ExpectedType {
     METHOD_NAME,
     INHERITS,
     CONFIG_PARAM,
+    DECIMAL_PRECISION,
 }
 
 pub struct CompletionFeature;
@@ -623,6 +625,13 @@ fn complete_call(session: &mut SessionInfo, file: SourceFileKey, expr_call: &ruf
             {
                 return complete_expr(arg, session, file, offset, is_param, &[ExpectedType::CONFIG_PARAM]);
             }
+            if arg_index == 0
+                && callable_sym.typ() == SymType::FUNCTION
+                && let Expr::StringLiteral(_) = arg
+                && DecimalPrecisionFeature::is_precision_argument(session, file, expr_call, arg.range())
+            {
+                return complete_expr(arg, session, file, offset, is_param, &[ExpectedType::DECIMAL_PRECISION]);
+            }
             // if class get __init__ method, we need to get the argument from there
             let func_key = if callable_sym.typ() == SymType::CLASS {
                 if let Some(&SymbolKey::Function(init_method)) = SymbolTable::get_member_symbol(session, callable_sym, "__init__", from_module, false, false, true, false, false).0.first() {
@@ -727,6 +736,8 @@ fn complete_call(session: &mut SessionInfo, file: SourceFileKey, expr_call: &ruf
                 "compute_sql" if session.sync_odoo.version >= (19, 1) => Some(vec![ExpectedType::METHOD_NAME]),
                 "init_storage" if session.sync_odoo.version >= (20, 0) => Some(vec![ExpectedType::METHOD_NAME]),
                 "depends" => Some(vec![ExpectedType::NESTED_FIELD(None)]),
+                "digits" | "min_display_digits" if matches!(&keyword.value, Expr::StringLiteral(_))
+                    && DecimalPrecisionFeature::is_precision_argument(session, file, expr_call, keyword.value.range()) => Some(vec![ExpectedType::DECIMAL_PRECISION]),
                 _ => None,
             }
         ) else {
@@ -880,6 +891,25 @@ fn complete_string_literal(session: &mut SessionInfo, file: SourceFileKey, expr_
             },
             ExpectedType::CLASS(_) => {},
             ExpectedType::INHERITS => {},
+            ExpectedType::DECIMAL_PRECISION => {
+                let prefix = ConfigParamFeature::typed_prefix(expr_string_literal, offset);
+                let prefix_head = match prefix.rfind([' ', '.']) {
+                    Some(index) => &prefix[..=index],
+                    None => "",
+                };
+                for (name, module) in DecimalPrecisionFeature::completion_names(session, file, &prefix) {
+                    items.push(CompletionItem {
+                        insert_text: name.strip_prefix(prefix_head).map(|s| s.to_string()),
+                        label: name,
+                        kind: Some(lsp_types::CompletionItemKind::CONSTANT),
+                        label_details: module.map(|module| CompletionItemLabelDetails {
+                            detail: None,
+                            description: Some(module),
+                        }),
+                        ..Default::default()
+                    });
+                }
+            },
             ExpectedType::CONFIG_PARAM => {
                 let prefix = ConfigParamFeature::typed_prefix(expr_string_literal, offset);
                 let prefix_head = match prefix.rfind('.') {

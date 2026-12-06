@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="dp_alpha" model="decimal.precision">
+        <field name="name">DP Alpha</field>
+        <field name="digits">3</field>
+    </record>
+    <record id="dp_beta" model="decimal.precision">
+        <field name="name">DP Beta</field>
+        <field name="digits">4</field>
+    </record>
+    <record id="dp_blank" model="decimal.precision">
+        <field name="name">   </field>
+        <field name="digits">2</field>
+    </record>
+    <record id="dp_no_name" model="decimal.precision">
+        <field name="digits">2</field>
+    </record>
+</odoo>

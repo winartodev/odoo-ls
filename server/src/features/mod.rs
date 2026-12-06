@@ -2,6 +2,7 @@ pub mod ast_utils;
 pub mod completion;
 pub mod config_param;
 pub mod context_key;
+pub mod decimal_precision;
 pub mod declaration;
 pub mod definition;
 pub mod document_symbols;

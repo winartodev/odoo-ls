@@ -214,6 +214,12 @@ OLS03302, DiagnosticSetting::Warning, "The active key is deprecated",
  */
 OLS03303, DiagnosticSetting::Warning, "Model {0} is already defined in XML. This can lead to unexpected behavior.",
 /**
+* The name given to `digits=` / `min_display_digits=` of a Float field, or to `precision_get`, is not the
+* name of a `decimal.precision` record of this module or of its dependencies. The record can be created
+* from the UI, or can belong to a module that is missing from `depends` in the manifest.
+*/
+OLS03304, DiagnosticSetting::Warning, "Unknown decimal precision '{0}'. No decimal.precision record with this name was found in this module or its dependencies (a module may be missing from 'depends')",
+/**
 * A __manifest__.py file should be evaluated with a literal_eval to a single dictionary.
 * Do not store any other information in it.
 */

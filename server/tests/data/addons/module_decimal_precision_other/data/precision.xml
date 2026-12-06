@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="dp_outside" model="decimal.precision">
+        <field name="name">DP Outside</field>
+        <field name="digits">6</field>
+    </record>
+</odoo>

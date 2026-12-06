@@ -15,6 +15,7 @@ use crate::constants::{
 use crate::core::build_scheduler::BuildScheduler;
 use crate::core::config_param_index::{ConfigParamEntry, collect_python_entries};
 use crate::core::context_key_index::{self, ContextKeyEntry};
+use crate::core::decimal_precision_index::{self, DecimalPrecisionEntry, DecimalPrecisionSide};
 use crate::core::entry_point::EntryPointKey;
 use crate::core::evaluation::{Evaluation, EvaluationValue};
 use crate::core::file_mgr::FileInfoKey;
@@ -155,6 +156,10 @@ impl PythonArchBuilder {
                     .map(|(key, side, range)| ContextKeyEntry { key, side, file: self.file, range })
                     .collect();
                 session.sync_odoo.set_context_keys(self.file, context_entries);
+                let precision_entries = decimal_precision_index::collect_python_entries(ast).into_iter()
+                    .map(|(name, range)| DecimalPrecisionEntry { name, side: DecimalPrecisionSide::Usage, file: self.file, range })
+                    .collect();
+                session.sync_odoo.set_decimal_precisions(self.file, precision_entries);
             }
             session.current_noqa = old_noqa;
             session.noqas_stack = old_stack_noqa;
@@ -166,6 +171,7 @@ impl PythonArchBuilder {
         } else if self.file_mode {
             session.sync_odoo.remove_config_param_source(self.file);
             session.sync_odoo.remove_context_key_source(self.file);
+            session.sync_odoo.remove_decimal_precision_source(self.file);
             session.st_mut().set_build_status(self.sym_stack[0].unwrap_buildable_key(), BuildSteps::ARCH, BuildStatus::DONE);
             if matches!(symbol, SymbolKey::Module(_)) {
                 //even if there is no __init__.py, we need to go to rebuild_arch and validation to validate the manifest

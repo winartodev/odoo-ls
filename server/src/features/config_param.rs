@@ -28,7 +28,7 @@ pub struct ConfigParamFeature;
 
 impl ConfigParamFeature {
     /// Symbols the callee of `call` resolves to
-    fn callee_symbols(session: &mut SessionInfo, file: SourceFileKey, call: &ExprCall) -> Vec<SymbolKey> {
+    pub(crate) fn callee_symbols(session: &mut SessionInfo, file: SourceFileKey, call: &ExprCall) -> Vec<SymbolKey> {
         let start = call.func.range().start();
         let scope = session.st().get_scope_symbol(file, start.to_u32(), false);
         AstUtils::build_scope(session, scope);

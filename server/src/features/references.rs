@@ -27,6 +27,7 @@ use ruff_python_ast::{
 };
 use crate::features::config_param::ConfigParamFeature;
 use crate::features::context_key::ContextKeyFeature;
+use crate::features::decimal_precision::DecimalPrecisionFeature;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use tracing::error;
 use crate::utils::HashSet;
@@ -70,6 +71,15 @@ impl ReferenceFeature {
                 return Some(locations);
             }
             if let Some(locations) = ContextKeyFeature::references(session, file_symbol, file_info, offset) {
+                return Some(locations);
+            }
+            if let Some(locations) = DecimalPrecisionFeature::references(session, file_symbol, file_info, offset) {
+                return Some(locations);
+            }
+        }
+        if ast_kind == AstKind::XmlAst {
+            let offset = session.file_mgr()[file_info].position_to_offset(line, character, session.sync_odoo.encoding);
+            if let Some(locations) = DecimalPrecisionFeature::references_from_xml(session, file_symbol, offset) {
                 return Some(locations);
             }
         }
