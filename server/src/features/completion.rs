@@ -14,6 +14,7 @@ use crate::core::symbols::{FunctionSymbol, ModuleSymbol};
 use crate::core::symbols::symbol_keys::{ClassKey, ModuleKey, SourceFileKey, SymbolKey};
 use crate::core::symbols::storage::SymbolTable;
 use crate::features::ast_utils::AstUtils;
+use crate::features::auto_import;
 use crate::features::config_param::ConfigParamFeature;
 use crate::features::context_key::ContextKeyFeature;
 use crate::features::decimal_precision::DecimalPrecisionFeature;
@@ -1011,11 +1012,15 @@ fn complete_name(session: &mut SessionInfo, file: SourceFileKey, offset: usize, 
     let scope = session.st().get_scope_symbol(file, offset as u32, is_param);
     AstUtils::build_scope(session, scope);
     let symbols = session.st().get_all_inferred_names(scope, name, offset as u32);
+    let visible = symbols.keys().cloned().collect();
+    let mut items = symbols.into_iter().map(|(symbol_name, symbols)| {
+        build_completion_item_from_symbols(session, symbols, &symbol_name, Context::default())
+    }).collect::<Vec<_>>();
+    let (import_items, truncated) = if is_param { (vec![], false) } else { auto_import::complete(session, file, name, &visible) };
+    items.extend(import_items);
     Some(CompletionResponse::List(CompletionList {
-        is_incomplete: false,
-        items: symbols.into_iter().map(|(symbol_name, symbols)| {
-            build_completion_item_from_symbols(session, symbols, &symbol_name, Context::default())
-        }).collect::<Vec<_>>(),
+        is_incomplete: truncated,
+        items,
     }))
 }
 

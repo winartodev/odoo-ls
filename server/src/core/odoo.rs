@@ -17,6 +17,7 @@ use crate::core::symbols::symbol_keys::{BuildableSymbolKey, FileSystemSymbolKey,
 use crate::core::symbols::symbol_table_impl::CreateError;
 use crate::core::tsserver_bridge::{TsServerBridge};
 use crate::core::tsserver_paths::generate_paths_map;
+use crate::features::auto_import;
 use crate::features::tsserver_completion::TsCompletionResolveData;
 use crate::features::owl_virtual;
 use crate::fifo_ptr_weak_hash_set::FifoWeakHashSet;
@@ -1913,6 +1914,10 @@ impl Odoo {
         let Some(data) = item.data.take() else {
             return Ok(item);
         };
+        if let Some(import_data) = auto_import::parse_resolve_data(&data) {
+            auto_import::resolve_item(session, &mut item, &import_data);
+            return Ok(item);
+        }
         let resolve: TsCompletionResolveData = match serde_json::from_value(data) {
             Ok(resolve) => resolve,
             Err(err) => {
