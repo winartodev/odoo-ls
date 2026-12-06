@@ -34,6 +34,7 @@ use crate::features::hover::HoverFeature;
 use crate::progress_reporter::ProgressReporterPercentage;
 use crate::threads::{send_notification_via, SessionInfo, ThreadMessage, TsServerDiagnostics};
 use crate::features::semantic_tokens::SemanticTokensFeature;
+use crate::features::xml_semantic_tokens::XmlSemanticTokens;
 use crate::weak_collections::{WeakMap, WeakSet};
 use crate::utils::{HashMap, is_dir_cs, is_file_cs};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1720,7 +1721,8 @@ impl Odoo {
                         if session.sync_odoo.config.is_semantic_tokens_xml_disabled() {
                             return Ok(None);
                         }
-                        if let Some(tokens) = owl_virtual::semantic_tokens_xml(session, file_info) {
+                        let odoo_tokens = XmlSemanticTokens::tokens(session, file_symbol, file_info);
+                        if let Some(tokens) = owl_virtual::semantic_tokens_xml(session, file_info, odoo_tokens) {
                             return Ok(Some(SemanticTokensResult::Tokens(tokens)));
                         }
                     },

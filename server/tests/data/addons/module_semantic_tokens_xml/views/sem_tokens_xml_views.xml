@@ -1,0 +1,45 @@
+<odoo>
+    <record id="sem_xml_partner" model="res.partner">
+        <field name="name">Sem Partner</field>
+        <field name="parent_id" ref="sem_xml_partner"/>
+        <field name="company_id" ref="base.main_company"/>
+        <field name="no_such_field" ref="base.no_such_record"/>
+    </record>
+    <record id="sem_xml_view" model="ir.ui.view">
+        <field name="name">sem.tokens.domain.form</field>
+        <field name="model">sem.tokens.domain</field>
+        <field name="arch" type="xml">
+            <form>
+                <field name="linked_id" domain="[('bom_id', '=', bom_id), ('parent_id', '=', False)]"/>
+                <field name="other_id" domain="[('other_name', '=', 'x'), ('no_such', '=', 1)]"/>
+                <field name="path_id" domain="[('other_id.other_name', '=', 1), ('other_id.no_such.other_name', '=', 1)]"/>
+                <field name="linked_id" string="Etiquette &amp; co" domain="[(&quot;bom_id&quot;, &quot;=&quot;, 1)]"/>
+                <field name="linked_id" string="Étiquette ü" domain="[('bom_id', '=', 1)]"/>
+                <field name="linked_id" string="Stra&#223;e" domain="[(&#39;bom_id&#39;, &#39;=&#39;, 1)]"/>
+                <field name="state" domain="[('state', '=', 'draft')]"/>
+            </form>
+        </field>
+    </record>
+    <record id="sem_xml_view_ext" model="ir.ui.view">
+        <field name="name">sem.tokens.domain.form.ext</field>
+        <field name="model">sem.tokens.domain</field>
+        <field name="inherit_id" ref="sem_xml_view"/>
+        <field name="arch" type="xml">
+            <field name="state" position="after">
+                <field name="parent_id" domain="[('state', '=', 'draft')]"/>
+            </field>
+        </field>
+    </record>
+    <record id="sem_xml_action" model="ir.actions.act_window">
+        <field name="name">Sem Action</field>
+        <field name="res_model">sem.tokens.domain</field>
+    </record>
+    <menuitem id="sem_xml_menu_root" name="Sem Root"/>
+    <menuitem id="sem_xml_menu" name="Sem" parent="sem_xml_menu_root" action="sem_xml_action"/>
+    <menuitem id="sem_xml_menu_bad" name="Bad" parent="base.no_such_menu" action="no_such_action"/>
+    <template id="sem_xml_template">
+        <div>hello</div>
+    </template>
+    <template id="sem_xml_template_ext" inherit_id="sem_xml_template"/>
+    <template id="sem_xml_template_bad" inherit_id="sem_xml_template_missing"/>
+</odoo>

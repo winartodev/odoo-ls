@@ -103,7 +103,7 @@ impl XmlAstUtils {
     /// honoring `_inherit` chains. Returns the concrete Variable/Function
     /// symbols. Drives goto-def / hover for `<field name="X"/>` and
     /// `<button name="X"/>` resolution.
-    fn resolve_member_on_model(session: &mut SessionInfo, model_name: &str, member_name: &str, from_module: Option<ModuleKey>, on_dep_only: bool) -> Vec<SymbolKey> {
+    pub(crate) fn resolve_member_on_model(session: &mut SessionInfo, model_name: &str, member_name: &str, from_module: Option<ModuleKey>, on_dep_only: bool) -> Vec<SymbolKey> {
         let mut out = Vec::new();
         let Some(model) = session.model_mgr().get_model_key(model_name) else { return out };
         let from_module = if on_dep_only { from_module } else { None };

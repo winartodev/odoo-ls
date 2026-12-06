@@ -20,6 +20,8 @@ const METHOD: SemanticTokenType = SemanticTokenType::METHOD;
 const NAMESPACE: SemanticTokenType = SemanticTokenType::NAMESPACE;
 const PARAMETER: SemanticTokenType = SemanticTokenType::PARAMETER;
 const PROPERTY: SemanticTokenType = SemanticTokenType::PROPERTY;
+// Odoo-specific types, used for the Odoo meaning of the content of a string
+fn odoo_type(name: &'static str) -> SemanticTokenType { SemanticTokenType::new(name) }
 
 const DECLARATION: SemanticTokenModifier = SemanticTokenModifier::DECLARATION;
 const STATIC: SemanticTokenModifier = SemanticTokenModifier::STATIC;
@@ -60,6 +62,136 @@ fn test_semantic_tokens_python() {
     check_quoted_field_path_tokens(&main);
     check_escaped_field_path_tokens(&main);
     check_non_ascii_concatenated_tokens(&non_ascii);
+}
+
+/// Semantic tokens of the XML data/view file and of the domains of `module_semantic_tokens_xml`.
+#[test]
+fn test_semantic_tokens_xml_and_domain() {
+    let (mut odoo, config) = setup_server(true);
+    let mut session = create_init_session(&mut odoo, config);
+    let module = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests").join("data").join("addons").join("module_semantic_tokens_xml");
+
+    let domains = TokenFile::load(&mut session, &module.join("models").join("sem_tokens_domain.py").sanitize());
+    let views = TokenFile::load(&mut session, &module.join("views").join("sem_tokens_xml_views.xml").sanitize());
+    // Loaded as a client would after a keystroke: the document is not valid XML
+    let broken = module.join("views").join("sem_tokens_xml_broken.xml").sanitize();
+
+    check_python_string_domain_tokens(&domains);
+    check_python_list_domain_tokens(&domains);
+    check_xml_model_tokens(&views);
+    check_xml_field_tokens(&views);
+    check_xml_ref_tokens(&views);
+    check_xml_domain_tokens(&views);
+    check_xml_domain_entity_and_non_ascii_tokens(&views);
+    check_invalid_xml_does_not_panic(&mut session, &broken);
+}
+
+/// A domain written as a string on a relational field: the first element of each term is a field
+/// path of the comodel, coloured per segment. Operators and values stay with the grammar.
+fn check_python_string_domain_tokens(domains: &TokenFile) {
+    let field = odoo_type("odooField");
+    check_nth(domains, 14, "bom_id", 1, Some((field.clone(), &[])));
+    check_nth(domains, 14, "'='", 1, None);
+    check_nth(domains, 14, "bom_id", 2, None);
+    check(domains, 14, "parent_id", Some((field.clone(), &[])));
+    // The path is walked through the comodels, a segment that does not exist stops it
+    check(domains, 15, "other_id", Some((field.clone(), &[])));
+    check(domains, 15, "other_name", Some((field.clone(), &[])));
+    check(domains, 16, "other_id", Some((field.clone(), &[])));
+    check(domains, 16, "no_such", None);
+    check(domains, 16, "other_name", None);
+    // The domain is checked against the comodel, not against the model holding the field
+    check(domains, 18, "other_name", Some((field.clone(), &[])));
+    check(domains, 18, "state", None);
+    // Left alone: a string that is not a domain, a field that has no comodel
+    check(domains, 19, "state", None);
+    check(domains, 20, "state", None);
+}
+
+/// A domain written as a list on a field, and the one of `search`, share the same type.
+fn check_python_list_domain_tokens(domains: &TokenFile) {
+    let field = odoo_type("odooField");
+    check(domains, 17, "state", Some((field.clone(), &[])));
+    check(domains, 23, "state", Some((field.clone(), &[])));
+    check(domains, 23, "other_id", Some((field.clone(), &[])));
+    check(domains, 23, "other_name", Some((field, &[])));
+}
+
+/// A model name in `model=` and in the text of `<field name="model">` / `res_model`.
+fn check_xml_model_tokens(views: &TokenFile) {
+    let model = odoo_type("odooModel");
+    check(views, 2, "res.partner", Some((model.clone(), &[])));
+    check(views, 8, "ir.ui.view", Some((model.clone(), &[])));
+    check(views, 10, "sem.tokens.domain", Some((model.clone(), &[])));
+    check(views, 35, "sem.tokens.domain", Some((model, &[])));
+    check(views, 3, "Sem Partner", None);
+}
+
+/// `<field name>` is coloured against the model of the record; an unknown field stays plain.
+fn check_xml_field_tokens(views: &TokenFile) {
+    let field = odoo_type("odooField");
+    check_nth(views, 3, "name", 2, Some((field.clone(), &[])));
+    check(views, 4, "parent_id", Some((field.clone(), &[])));
+    check(views, 6, "no_such_field", None);
+    // Inside an arch the model is the one the view targets
+    check(views, 13, "linked_id", Some((field.clone(), &[])));
+    check_nth(views, 19, "state", 1, Some((field.clone(), &[])));
+    check(views, 26, "inherit_id", Some((field, &[])));
+}
+
+/// An xml id is coloured only when the record exists, wherever the XML data holds one.
+fn check_xml_ref_tokens(views: &TokenFile) {
+    let xml_id = odoo_type("odooXmlId");
+    check(views, 4, "sem_xml_partner", Some((xml_id.clone(), &[])));
+    check(views, 5, "base.main_company", Some((xml_id.clone(), &[])));
+    check(views, 6, "base.no_such_record", None);
+    check(views, 26, "sem_xml_view", Some((xml_id.clone(), &[])));
+    check(views, 38, "sem_xml_menu_root", Some((xml_id.clone(), &[])));
+    check(views, 38, "sem_xml_action", Some((xml_id.clone(), &[])));
+    check(views, 39, "base.no_such_menu", None);
+    check(views, 39, "no_such_action", None);
+    check_nth(views, 43, "sem_xml_template", 2, Some((xml_id, &[])));
+    check(views, 44, "sem_xml_template_missing", None);
+}
+
+/// `domain` in an arch: the comodel of the field it sits on, `filter_domain`/`filter` use the model
+/// of the view.
+fn check_xml_domain_tokens(views: &TokenFile) {
+    let field = odoo_type("odooField");
+    check_nth(views, 13, "bom_id", 1, Some((field.clone(), &[])));
+    check_nth(views, 13, "'='", 1, None);
+    check_nth(views, 13, "bom_id", 2, None);
+    check(views, 13, "parent_id", Some((field.clone(), &[])));
+    check(views, 14, "other_name", Some((field.clone(), &[])));
+    check(views, 14, "no_such", None);
+    check_nth(views, 15, "other_id", 1, Some((field.clone(), &[])));
+    check_nth(views, 15, "other_name", 1, Some((field.clone(), &[])));
+    check_nth(views, 15, "other_id", 2, Some((field.clone(), &[])));
+    check(views, 15, "no_such", None);
+    check_nth(views, 15, "other_name", 2, None);
+    // `state` is a Char: no comodel, so no domain to colour
+    check_nth(views, 19, "state", 2, None);
+    check(views, 29, "state", Some((field, &[])));
+}
+
+/// A domain whose quotes are written as entities, on a line with non-ASCII characters before it:
+/// the token sits on the field name, not shifted by the entities or by a multi-byte character.
+fn check_xml_domain_entity_and_non_ascii_tokens(views: &TokenFile) {
+    let field = odoo_type("odooField");
+    check(views, 16, "bom_id", Some((field.clone(), &[])));
+    check(views, 17, "bom_id", Some((field.clone(), &[])));
+    check(views, 18, "bom_id", Some((field, &[])));
+}
+
+/// A document that is not well-formed must not panic the server.
+fn check_invalid_xml_does_not_panic(session: &mut SessionInfo, path: &str) {
+    let params = SemanticTokensParams {
+        text_document: TextDocumentIdentifier { uri: FileMgr::pathname2uri(path) },
+        work_done_progress_params: WorkDoneProgressParams::default(),
+        partial_result_params: PartialResultParams::default(),
+    };
+    assert!(Odoo::handle_semantic_tokens(session, params).is_ok());
 }
 
 /// Signature bindings are coloured directly, without resolution: one `parameter` token with the
@@ -157,57 +289,57 @@ fn check_decorators_left_to_the_grammar(main: &TokenFile) {
 
 /// A string naming a model is a `class` over the whole literal, quotes included.
 fn check_model_string_tokens(main: &TokenFile) {
-    check(main, 29, "'sem.tokens.usage'", Some((CLASS, &[])));
-    check(main, 33, "'sem.tokens.other'", Some((CLASS, &[])));
-    check(main, 80, "'sem.tokens.other'", Some((CLASS, &[])));
+    check(main, 29, "'sem.tokens.usage'", Some((odoo_type("odooModel"), &[])));
+    check(main, 33, "'sem.tokens.other'", Some((odoo_type("odooModel"), &[])));
+    check(main, 80, "'sem.tokens.other'", Some((odoo_type("odooModel"), &[])));
 }
 
 /// Field paths are coloured per dotted segment, past the quote; a method named by `compute=`
 /// is coloured over the whole literal, quotes included.
 fn check_field_path_string_tokens(main: &TokenFile) {
-    check(main, 37, "other_id", Some((PROPERTY, &[])));
-    check(main, 37, "other_name", Some((PROPERTY, &[])));
-    check(main, 34, "'_compute_total'", Some((METHOD, &[])));
-    check(main, 35, "other_id", Some((PROPERTY, &[])));
-    check(main, 35, "other_name", Some((PROPERTY, &[])));
-    check(main, 83, "name", Some((PROPERTY, &[])));
+    check(main, 37, "other_id", Some((odoo_type("odooField"), &[])));
+    check(main, 37, "other_name", Some((odoo_type("odooField"), &[])));
+    check(main, 34, "'_compute_total'", Some((odoo_type("odooMethod"), &[])));
+    check(main, 35, "other_id", Some((odoo_type("odooField"), &[])));
+    check(main, 35, "other_name", Some((odoo_type("odooField"), &[])));
+    check(main, 83, "name", Some((odoo_type("odooField"), &[])));
 }
 
 /// A field path split over implicitly concatenated string parts is coloured per segment at its
 /// real position, the gap between the parts (quotes, spaces, newline) included.
 fn check_concatenated_field_path_tokens(main: &TokenFile) {
-    check(main, 87, "other_id", Some((PROPERTY, &[])));
-    check(main, 87, "other_name", Some((PROPERTY, &[])));
-    check(main, 88, "other_id", Some((PROPERTY, &[])));
-    check(main, 89, "other_name", Some((PROPERTY, &[])));
+    check(main, 87, "other_id", Some((odoo_type("odooField"), &[])));
+    check(main, 87, "other_name", Some((odoo_type("odooField"), &[])));
+    check(main, 88, "other_id", Some((odoo_type("odooField"), &[])));
+    check(main, 89, "other_name", Some((odoo_type("odooField"), &[])));
 }
 
 /// A field path whose content starts past a prefix or a triple quote is coloured at its real
 /// position, not one byte past the opening quote.
 fn check_quoted_field_path_tokens(main: &TokenFile) {
-    check(main, 92, "other_id", Some((PROPERTY, &[])));
-    check(main, 92, "other_name", Some((PROPERTY, &[])));
-    check(main, 93, "other_id", Some((PROPERTY, &[])));
-    check(main, 93, "other_name", Some((PROPERTY, &[])));
+    check(main, 92, "other_id", Some((odoo_type("odooField"), &[])));
+    check(main, 92, "other_name", Some((odoo_type("odooField"), &[])));
+    check(main, 93, "other_id", Some((odoo_type("odooField"), &[])));
+    check(main, 93, "other_name", Some((odoo_type("odooField"), &[])));
 }
 
 /// An escape sequence makes the decoded path shorter than its source: segments past it are
 /// either mapped back onto the source or left uncoloured, never misplaced.
 fn check_escaped_field_path_tokens(main: &TokenFile) {
-    check_exact_or_none(main, 95, "other_id", (PROPERTY, &[]));
-    check_exact_or_none(main, 95, "other_name", (PROPERTY, &[]));
+    check_exact_or_none(main, 95, "other_id", (odoo_type("odooField"), &[]));
+    check_exact_or_none(main, 95, "other_name", (odoo_type("odooField"), &[]));
 }
 
 /// A non-ASCII comment between concatenated parts: no segment may end inside one of its
 /// multi-byte characters, and `other_name` is still coloured on its own line.
 fn check_non_ascii_concatenated_tokens(non_ascii: &TokenFile) {
-    check(non_ascii, 16, "other_name", Some((PROPERTY, &[])));
+    check(non_ascii, 16, "other_name", Some((odoo_type("odooField"), &[])));
 }
 
 /// An xml id is coloured exactly where Definition would navigate from it — so a reference to a
 /// record that does not exist stays grammar-coloured.
 fn check_xml_id_string_tokens(main: &TokenFile) {
-    check(main, 81, "'module_semantic_tokens.sem_token_record'", Some((CLASS, &[])));
+    check(main, 81, "'module_semantic_tokens.sem_token_record'", Some((odoo_type("odooXmlId"), &[])));
     check(main, 82, "'module_semantic_tokens.no_such_record'", None);
 }
 
@@ -222,8 +354,8 @@ fn check_import_shim_tokens(main: &TokenFile) {
 /// Module names resolve only inside a manifest: a dependency by directory name, and the module's
 /// own name from the `name` key.
 fn check_manifest_module_strings(manifest: &TokenFile) {
-    check(manifest, 6, "'module_1'", Some((NAMESPACE, &[])));
-    check(manifest, 3, "'Module for Semantic Tokens'", Some((NAMESPACE, &[])));
+    check(manifest, 6, "'module_1'", Some((odoo_type("odooModule"), &[])));
+    check(manifest, 3, "'Module for Semantic Tokens'", Some((odoo_type("odooModule"), &[])));
     check(manifest, 3, "'name'", None);
     check(manifest, 5, "'Test Module for Semantic Tokens'", None);
     check(manifest, 8, "'LGPL-3'", None);
@@ -237,8 +369,8 @@ fn check_manifest_module_strings(manifest: &TokenFile) {
 /// Only the arguments of a call take its context, its callee keeps the one around the call: the
 /// path in the callee of `strip()` is still the value of `related`, as hover and definition see it.
 fn check_call_context_tokens(calls: &TokenFile) {
-    check(calls, 10, "other_id", Some((PROPERTY, &[])));
-    check(calls, 10, "other_name", Some((PROPERTY, &[])));
+    check(calls, 10, "other_id", Some((odoo_type("odooField"), &[])));
+    check(calls, 10, "other_name", Some((odoo_type("odooField"), &[])));
 }
 
 /// One decoded semantic token: absolute position, and the legend entries its indices name.
@@ -299,7 +431,17 @@ impl TokenFile {
 /// a wider one (a whole quoted string) cannot slip through.
 fn check(file: &TokenFile, line: u32, needle: &str, expected: Option<(SemanticTokenType, &[SemanticTokenModifier])>) {
     let (line_index, column) = locate(file, line, needle);
-    let (start, end) = (column, column + needle.len() as u32);
+    check_span(file, line, line_index, column, needle, expected);
+}
+
+/// Like `check`, for the `occurrence`-th (1-based) appearance of `needle` on the line.
+fn check_nth(file: &TokenFile, line: u32, needle: &str, occurrence: usize, expected: Option<(SemanticTokenType, &[SemanticTokenModifier])>) {
+    let (line_index, column) = locate_nth(file, line, needle, Some(occurrence));
+    check_span(file, line, line_index, column, needle, expected);
+}
+
+fn check_span(file: &TokenFile, line: u32, line_index: u32, column: u32, needle: &str, expected: Option<(SemanticTokenType, &[SemanticTokenModifier])>) {
+    let (start, end) = (column, column + needle.encode_utf16().count() as u32);
     let overlapping: Vec<&Tok> = file.tokens.iter()
         .filter(|tok| tok.line == line_index && tok.start < end && start < tok.start + tok.len)
         .collect();
@@ -309,7 +451,7 @@ fn check(file: &TokenFile, line: u32, needle: &str, expected: Option<(SemanticTo
         Some((typ, mods)) => {
             assert_eq!(overlapping.len(), 1, "{}:{line}: expected one token on `{needle}`, found {found}", file.path);
             let tok = overlapping[0];
-            assert!(tok.start == start && tok.len == needle.len() as u32,
+            assert!(tok.start == start && tok.len == end - start,
                 "{}:{line}: expected a token on columns {start}..{end} of `{needle}`, found {found}", file.path);
             assert_eq!(tok.typ, typ, "{}:{line}: wrong token type on `{needle}`, found {found}", file.path);
             assert_eq!(tok.mods.as_slice(), mods, "{}:{line}: wrong token modifiers on `{needle}`, found {found}", file.path);
@@ -342,14 +484,25 @@ fn check_exact_or_none(file: &TokenFile, line: u32, needle: &str, expected: (Sem
 /// Line index and start column of `needle`, which must appear exactly once on the line — that
 /// constraint is what lets the assertions above stay readable.
 fn locate(file: &TokenFile, line: u32, needle: &str) -> (u32, u32) {
+    locate_nth(file, line, needle, None)
+}
+
+/// Line index and start column of the `occurrence`-th (1-based) appearance of `needle`, or of its
+/// only one when `occurrence` is `None`. Columns are UTF-16 code units, the default LSP encoding.
+fn locate_nth(file: &TokenFile, line: u32, needle: &str, occurrence: Option<usize>) -> (u32, u32) {
     let line_index = line.checked_sub(1).expect("line numbers are 1-based");
     let text = file.lines.get(line_index as usize)
         .unwrap_or_else(|| panic!("{}: line {line} is past the end of the file", file.path));
-    // Columns are LSP encoding units, byte offsets are what `find` returns: equal only in ASCII.
-    assert!(text.is_ascii(), "{}:{line}: test fixtures must stay ASCII, got `{text}`", file.path);
-    let occurrences = text.match_indices(needle).count();
-    assert_eq!(occurrences, 1, "{}:{line}: `{needle}` must appear exactly once on `{text}`", file.path);
-    (line_index, text.find(needle).unwrap() as u32)
+    let occurrences: Vec<usize> = text.match_indices(needle).map(|(index, _)| index).collect();
+    let byte_index = match occurrence {
+        None => {
+            assert_eq!(occurrences.len(), 1, "{}:{line}: `{needle}` must appear exactly once on `{text}`", file.path);
+            occurrences[0]
+        }
+        Some(n) => *occurrences.get(n - 1)
+            .unwrap_or_else(|| panic!("{}:{line}: `{needle}` must appear {n} times on `{text}`", file.path)),
+    };
+    (line_index, text[..byte_index].encode_utf16().count() as u32)
 }
 
 fn describe(tokens: &[&Tok]) -> String {

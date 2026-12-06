@@ -260,10 +260,11 @@ pub(crate) fn shim_to_real(shim_path: &str) -> String {
 
 /// Semantic tokens for an XML OWL-template file: template-name tokens (in-house, works
 /// without tsserver) merged with JS-expression tokens (delegated to tsserver via the
-/// virtual docs). `None` when neither source produced a token.
-pub fn semantic_tokens_xml(session: &mut SessionInfo, file_info: FileInfoKey) -> Option<SemanticTokens> {
+/// virtual docs). `odoo_tokens` are tokens already found by the caller, merged in the result.
+/// `None` when no source produced a token.
+pub fn semantic_tokens_xml(session: &mut SessionInfo, file_info: FileInfoKey, odoo_tokens: Vec<(Range, u32, u32)>) -> Option<SemanticTokens> {
     let encoding = session.sync_odoo.encoding;
-    let mut raw_tokens: Vec<(Range, u32, u32)> = vec![];
+    let mut raw_tokens: Vec<(Range, u32, u32)> = odoo_tokens;
 
     // 1. Template-name tokens. Independent of tsserver: we only need to parse the XML.
     let xml = session.file_mgr()[file_info].file_info_ast.text_document.as_ref().map(|td| td.contents());

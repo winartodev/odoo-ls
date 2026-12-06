@@ -238,6 +238,122 @@ impl FeaturesUtils {
         FeaturesUtils::find_nested_fields(session, parent_class.into(), from_module, string, pick)
     }
 
+    /// Main symbol of the model named `model_name`, as seen from `from_module`.
+    /// Base object of the field walkers below.
+    pub fn model_main_symbol(session: &mut SessionInfo, model_name: &str, from_module: Option<ModuleKey>) -> Option<SymbolKey> {
+        let model = session.model_mgr().get_model_key(model_name)?;
+        let main_syms = session.model_mgr()[model].get_main_symbols(session, from_module).collect::<Vec<_>>();
+        main_syms.into_iter().next().map(SymbolKey::from)
+    }
+
+    /// Walk the dotted field `path` from the model `base`, one comodel per segment. Returns each
+    /// segment found as its `start..end` bytes in `path` and its field symbols; the walk stops at
+    /// the first segment that is not a field of the current model.
+    pub fn resolve_field_path(session: &mut SessionInfo, base: SymbolKey, from_module: Option<ModuleKey>, path: &str) -> Vec<(std::ops::Range<usize>, Vec<SymbolKey>)> {
+        let mut results = vec![];
+        let mut walker = DeepFieldEvalWalker::new(base, from_module);
+        let mut start = 0;
+        for name in path.split('.') {
+            let end = start + name.len();
+            let Some(model_symbol) = walker.get_model_symbol(session) else {
+                break;
+            };
+            let field_symbols = walker.get_model_fields(session, model_symbol, name);
+            if field_symbols.is_empty() {
+                break;
+            }
+            results.push((start..end, field_symbols));
+            start = end + 1;
+        }
+        results
+    }
+
+    /// The comodel (main symbol) of the relational field `field_name` of the model `base`.
+    pub fn comodel_of_field(session: &mut SessionInfo, base: SymbolKey, from_module: Option<ModuleKey>, field_name: &str) -> Option<SymbolKey> {
+        let mut walker = DeepFieldEvalWalker::new(base, from_module);
+        if walker.get_model_fields(session, base, field_name).is_empty() {
+            return None;
+        }
+        walker.get_model_symbol(session)
+    }
+
+    /// The model a relational field declared by `call_expr` (`fields.Many2one('res.partner', ...)`)
+    /// points to, when the callable is a relational field class and the comodel is written as a
+    /// string literal (first positional argument or `comodel_name`).
+    pub fn field_call_comodel(session: &mut SessionInfo, scope: SymbolKey, from_module: Option<ModuleKey>, call_expr: &ExprCall) -> Option<SymbolKey> {
+        let comodel_name = match call_expr.arguments.args.first() {
+            Some(Expr::StringLiteral(literal)) => literal.value.to_str(),
+            Some(_) => return None,
+            None => match &call_expr.arguments.find_keyword("comodel_name")?.value {
+                Expr::StringLiteral(literal) => literal.value.to_str(),
+                _ => return None,
+            },
+        };
+        let callable_evals = Evaluation::eval_from_ast(session, &call_expr.func, scope, &call_expr.func.range().start(), false, &mut vec![]).0;
+        let mut is_relational_field = false;
+        for eval in callable_evals {
+            let followed_evals = SymbolTable::follow_ref(
+                &eval.symbol.get_symbol(session, None, &mut vec![], None),
+                session,
+                None,
+                true,
+                false,
+                None,
+                None,
+            );
+            for followed in followed_evals {
+                if let EvaluationSymbolPtr::WEAK(callable) = followed
+                    && let Some(callable_sym) = callable.weak.upgrade(session.st())
+                    && SymbolTable::is_specific_field_class(session, callable_sym, &["Many2one", "One2many", "Many2many"]) {
+                    is_relational_field = true;
+                }
+            }
+        }
+        if !is_relational_field {
+            return None;
+        }
+        FeaturesUtils::model_main_symbol(session, comodel_name, from_module)
+    }
+
+    /// First elements of the terms of a domain expression: the string literals that name a field
+    /// path, in `[('a', '=', 1), '|', ...]` and in the concatenation of such lists.
+    pub fn domain_field_literals(domain: &Expr) -> Vec<&ExprStringLiteral> {
+        match domain {
+            Expr::List(list) => list.elts.iter().filter_map(|term| {
+                let elts = match term {
+                    Expr::Tuple(tuple) => &tuple.elts,
+                    Expr::List(list) => &list.elts,
+                    _ => return None,
+                };
+                match elts.first() {
+                    Some(Expr::StringLiteral(literal)) => Some(literal),
+                    _ => None,
+                }
+            }).collect(),
+            Expr::BinOp(bin_op) if bin_op.op == ruff_python_ast::Operator::Add => {
+                let mut literals = FeaturesUtils::domain_field_literals(&bin_op.left);
+                literals.extend(FeaturesUtils::domain_field_literals(&bin_op.right));
+                literals
+            },
+            _ => vec![],
+        }
+    }
+
+    /// Field paths of a domain written as text, as their byte ranges in `domain`. Empty when the
+    /// text is not a valid expression (half-typed domain). Paths split in several string parts or
+    /// holding escapes are left out: they have no single range in the text.
+    pub fn domain_field_spans(domain: &str) -> Vec<std::ops::Range<usize>> {
+        let trimmed = domain.trim_start();
+        let lead = domain.len() - trimmed.len();
+        let Ok(parsed) = ruff_python_parser::parse_expression(trimmed.trim_end()) else {
+            return vec![];
+        };
+        FeaturesUtils::domain_field_literals(parsed.expr()).into_iter().filter_map(|literal| {
+            let range = AstUtils::range_in_file(literal, 0, literal.value.to_str().len())?;
+            Some(lead + range.start().to_usize()..lead + range.end().to_usize())
+        }).collect()
+    }
+
     fn find_domain_param_symbols(
         session: &mut SessionInfo,
         callable: &EvaluationSymbolWeak,

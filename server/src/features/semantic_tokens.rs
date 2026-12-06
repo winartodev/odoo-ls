@@ -2,13 +2,13 @@
 
 use lsp_types::{Range, SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens, SemanticTokensLegend};
 use ruff_python_ast::visitor::{walk_expr, walk_parameter, walk_stmt, Visitor};
-use ruff_python_ast::{Decorator, Expr, ExprStringLiteral, Parameter, Stmt};
+use ruff_python_ast::{Decorator, Expr, ExprCall, ExprStringLiteral, Parameter, Stmt};
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::core::evaluation::{Evaluation, EvaluationSymbolPtr, ExprOrIdent};
 use crate::core::file_mgr::FileInfoKey;
 use crate::core::symbols::storage::SymbolTable;
-use crate::core::symbols::symbol_keys::{SourceFileKey, SymbolKey};
+use crate::core::symbols::symbol_keys::{ModuleKey, SourceFileKey, SymbolKey};
 use crate::features::ast_utils::{AstUtils, StringContext};
 use crate::features::features_utils::{FeaturesUtils, SegmentPick, StringResolution};
 use crate::features::owl_component_utils::template_reference_resolves;
@@ -42,6 +42,12 @@ pub(crate) enum TokType {
     Method = 11, // tsserver "member"
     Decorator = 12,
     Keyword = 13,
+    // Odoo meaning of the content of a string. Python-only, they extend the tsserver numbering.
+    OdooModel = 14,
+    OdooModule = 15,
+    OdooXmlId = 16,
+    OdooField = 17,
+    OdooMethod = 18,
 }
 
 /// Single source of truth for token *modifier* bit positions. The modifier bitset
@@ -103,6 +109,11 @@ impl SemanticTokensFeature {
                 SemanticTokenType::METHOD,         // TokType::Method (ts 11 "member")
                 SemanticTokenType::DECORATOR,      // TokType::Decorator (python-only)
                 SemanticTokenType::KEYWORD,        // TokType::Keyword (python-only)
+                SemanticTokenType::new("odooModel"),  // TokType::OdooModel (python-only)
+                SemanticTokenType::new("odooModule"), // TokType::OdooModule (python-only)
+                SemanticTokenType::new("odooXmlId"),  // TokType::OdooXmlId (python-only)
+                SemanticTokenType::new("odooField"),  // TokType::OdooField (python-only)
+                SemanticTokenType::new("odooMethod"), // TokType::OdooMethod (python-only)
             ],
             token_modifiers: vec![
                 SemanticTokenModifier::DECLARATION,     // TokMod::Declaration (ts 0)
@@ -131,6 +142,7 @@ impl SemanticTokensFeature {
                 in_manifest: uri.ends_with("__manifest__.py"),
                 file_path: uri,
                 string_ctx: None,
+                domain_strings: HashSet::default(),
             };
             let stmts = py_ast.get_stmts();
             for stmt in stmts.iter() {
@@ -272,6 +284,8 @@ struct SemanticTokenVisitor<'a, 'b, 's> {
     in_manifest: bool,
     /// Narrowest context around the visited node, so strings resolve to fields/methods.
     string_ctx: Option<StringContext<'a>>,
+    /// String literals already coloured as part of a field `domain=`, skipped by `tokenize_string`.
+    domain_strings: HashSet<TextRange>,
 }
 
 impl<'a, 'b, 's> SemanticTokenVisitor<'a, 'b, 's> {
@@ -327,11 +341,68 @@ impl<'a, 'b, 's> SemanticTokenVisitor<'a, 'b, 's> {
         found
     }
 
+    /// The Odoo flavour of a member token found in a string: a method stays a method, anything
+    /// else (field, property) is a field.
+    fn odoo_member_type(token_type: u32) -> u32 {
+        if token_type == TokType::Method as u32 || token_type == TokType::Function as u32 {
+            TokType::OdooMethod as u32
+        } else {
+            TokType::OdooField as u32
+        }
+    }
+
+    /// Colour the field names of the `domain=` of a relational field, written as a list or as a
+    /// string: the domain is about the comodel of the field. Domains given to `search` and the like
+    /// are coloured string by string, by `tokenize_string`.
+    fn tokenize_field_domain(&mut self, call: &ExprCall) {
+        let Some(keyword) = call.arguments.find_keyword("domain") else { return };
+        if !matches!(keyword.value, Expr::List(_) | Expr::StringLiteral(_)) {
+            return;
+        }
+        let scope = self.session.st().get_scope_symbol(self.file_symbol, call.range().start().to_u32(), false);
+        let from_module = self.session.st().find_module(self.file_symbol);
+        let Some(comodel) = FeaturesUtils::field_call_comodel(self.session, scope, from_module, call) else { return };
+        match &keyword.value {
+            Expr::StringLiteral(domain) => {
+                self.domain_strings.insert(domain.range);
+                let text = domain.value.to_str();
+                for span in FeaturesUtils::domain_field_spans(text) {
+                    // The spans are in the value of the string: map them back onto the file
+                    self.tokenize_domain_path(comodel, from_module, &text[span.clone()], |start, end| {
+                        AstUtils::range_in_file(domain, span.start + start, span.start + end)
+                    });
+                }
+            },
+            Expr::List(_) => {
+                for literal in FeaturesUtils::domain_field_literals(&keyword.value) {
+                    self.domain_strings.insert(literal.range);
+                    self.tokenize_domain_path(comodel, from_module, literal.value.to_str(), |start, end| {
+                        AstUtils::range_in_file(literal, start, end)
+                    });
+                }
+            },
+            _ => {}
+        }
+    }
+
+    /// One `odooField` token per segment of `path` that is a field, found by walking the models
+    /// from `base`. `to_file_range` maps a `start..end` of the path onto the file, when it can.
+    fn tokenize_domain_path(&mut self, base: SymbolKey, from_module: Option<ModuleKey>, path: &str, to_file_range: impl Fn(usize, usize) -> Option<TextRange>) {
+        for (segment, _) in FeaturesUtils::resolve_field_path(self.session, base, from_module, path) {
+            if let Some(range) = to_file_range(segment.start, segment.end) {
+                self.push_raw(range, TokType::OdooField as u32, 0);
+            }
+        }
+    }
+
     /// Tokenize a model-meaning string by what it resolves to:
     /// - model/module names as class/namespace over the whole string
     /// - field/method paths as property/method per dotted segment
     fn tokenize_string(&mut self, string_literal: &ExprStringLiteral) {
         let range = string_literal.range;
+        if self.domain_strings.contains(&range) {
+            return;
+        }
         let Some(resolved) = FeaturesUtils::resolve_string_symbols(
             self.session,
             self.file_symbol,
@@ -349,17 +420,17 @@ impl<'a, 'b, 's> SemanticTokenVisitor<'a, 'b, 's> {
                 for (sym, segment_range) in members {
                     if !tokenized.contains(&segment_range)
                         && let Some((token_type, modifiers)) = classify(self.session, sym, TokenOrigin::Attr) {
-                        self.push_raw(segment_range, token_type, modifiers);
+                        self.push_raw(segment_range, Self::odoo_member_type(token_type), modifiers);
                         tokenized.insert(segment_range);
                     }
                 }
             },
-            StringResolution::Model(_) => self.push_raw(range, TokType::Class as u32, 0),
-            StringResolution::Module(_) => self.push_raw(range, TokType::Namespace as u32, 0),
+            StringResolution::Model(_) => self.push_raw(range, TokType::OdooModel as u32, 0),
+            StringResolution::Module(_) => self.push_raw(range, TokType::OdooModule as u32, 0),
             StringResolution::XmlId(records) => {
                 // Color as class only where definition can also jump (record has a file).
                 if records.iter().any(|&record| self.session.st().get_file(record.into()).is_some()) {
-                    self.push_raw(range, TokType::Class as u32, 0);
+                    self.push_raw(range, TokType::OdooXmlId as u32, 0);
                 }
             }
         }
@@ -390,6 +461,7 @@ impl<'a, 'b, 's> Visitor<'a> for SemanticTokenVisitor<'a, 'b, 's> {
             }
             Expr::Call(call) => {
                 self.visit_expr(&call.func);
+                self.tokenize_field_domain(call);
                 // Only set the CallArgument context around the call arguments, not the call expression itself.
                 let prev = self.string_ctx.replace(StringContext::CallArgument(call));
                 self.visit_arguments(&call.arguments);

@@ -23,6 +23,7 @@ pub mod csv_ast_utils;
 pub mod semantic_tokens;
 pub mod workspace_symbols;
 pub mod xml_ast_utils;
+pub mod xml_semantic_tokens;
 pub mod owl_xml_utils;
 pub mod owl_component_utils;
 pub mod tsserver_completion;

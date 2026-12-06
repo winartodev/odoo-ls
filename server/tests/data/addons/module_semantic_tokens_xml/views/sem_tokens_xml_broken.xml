@@ -1,0 +1,4 @@
+<odoo>
+    <record id="sem_xml_broken" model="res.partner">
+        <field name="name">Half typed
+        <field name="parent_id" ref="sem_xml_partner"/>
