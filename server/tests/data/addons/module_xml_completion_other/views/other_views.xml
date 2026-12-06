@@ -1,0 +1,17 @@
+<odoo>
+    <record id="xc_other_view" model="ir.ui.view">
+        <field name="name">xc.other.form</field>
+        <field name="model">xc.other</field>
+        <field name="arch" type="xml">
+            <form/>
+        </field>
+    </record>
+    <record id="xc_other_action" model="ir.actions.act_window">
+        <field name="name">Other action</field>
+        <field name="res_model">xc.other</field>
+    </record>
+    <menuitem id="xc_other_menu" name="XC Other"/>
+    <record id="xc_other_group" model="res.groups">
+        <field name="name">XC other group</field>
+    </record>
+</odoo>

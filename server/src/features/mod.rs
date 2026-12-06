@@ -1,6 +1,7 @@
 pub mod ast_utils;
 pub mod auto_import;
 pub mod completion;
+pub mod completion_xml;
 pub mod config_param;
 pub mod context_key;
 pub mod decimal_precision;

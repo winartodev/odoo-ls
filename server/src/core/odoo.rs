@@ -29,6 +29,7 @@ use crate::features::references::{ReferenceFeature, ReferenceTarget};
 use crate::features::workspace_symbols::WorkspaceSymbolFeature;
 use crate::features::declaration::DeclarationFeature;
 use crate::features::completion::CompletionFeature;
+use crate::features::completion_xml::XmlCompletionFeature;
 use crate::features::definition::DefinitionFeature;
 use crate::features::hover::HoverFeature;
 use crate::progress_reporter::ProgressReporterPercentage;
@@ -1892,6 +1893,10 @@ impl Odoo {
                         return Ok(None);
                     },
                     AstKind::XmlAst => {
+                        let Position { line, character } = params.text_document_position.position;
+                        if let Some(response) = XmlCompletionFeature::complete(session, file_symbol, file_info, line, character) {
+                            return Ok(Some(response));
+                        }
                         if let Some(list) = owl_virtual::completion_xml_owl(session, file_info, params.text_document_position.position.line, params.text_document_position.position.character, trigger_kind) {
                             return Ok(Some(CompletionResponse::List(list)));
                         }

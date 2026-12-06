@@ -1,0 +1,31 @@
+<odoo>
+    <record id="xc_base_view_form" model="ir.ui.view">
+        <field name="name">xc.item.form</field>
+        <field name="model">xc.item</field>
+        <field name="arch" type="xml">
+            <form>
+                <field name="name"/>
+            </form>
+        </field>
+    </record>
+    <record id="xc_base_view_line" model="ir.ui.view">
+        <field name="name">xc.line.form</field>
+        <field name="model">xc.line</field>
+        <field name="arch" type="xml">
+            <form>
+                <field name="qty"/>
+            </form>
+        </field>
+    </record>
+    <template id="xc_base_template">
+        <div>base template</div>
+    </template>
+    <record id="xc_base_action" model="ir.actions.act_window">
+        <field name="name">Base action</field>
+        <field name="res_model">xc.item</field>
+    </record>
+    <menuitem id="xc_base_menu_root" name="XC Base"/>
+    <record id="xc_base_group" model="res.groups">
+        <field name="name">XC base group</field>
+    </record>
+</odoo>

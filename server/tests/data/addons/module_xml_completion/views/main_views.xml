@@ -1,0 +1,19 @@
+<odoo>
+    <record id="xc_main_view_form" model="ir.ui.view">
+        <field name="name">xc.item.form.main</field>
+        <field name="model">xc.item</field>
+        <field name="arch" type="xml">
+            <form>
+                <field name="name"/>
+            </form>
+        </field>
+    </record>
+    <template id="xc_main_template">
+        <div>main template</div>
+    </template>
+    <record id="xc_main_action" model="ir.actions.act_window">
+        <field name="name">Main action</field>
+        <field name="res_model">xc.item</field>
+    </record>
+    <menuitem id="xc_main_menu" name="XC Main" parent="module_xml_completion_base.xc_base_menu_root" action="xc_main_action"/>
+</odoo>
