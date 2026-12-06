@@ -1425,6 +1425,17 @@ impl Odoo {
     pub fn init(session: &mut SessionInfo) {
         let start = std::time::Instant::now();
         session.log_message(MessageType::LOG, String::from("Building new Odoo knowledge database"));
+        if let Some(msg) = config::missing_workspace_message(session) {
+            session.show_message(MessageType::ERROR, msg.clone());
+            session.send_config_diagnostic(ConfigDiagnosticAction::EXTEND, &[
+                ConfigDiagnosticMessage {
+                    level: ConfigDiagnosticMessageLevel::ERROR,
+                    message: msg.clone(),
+                }
+            ]);
+            error!(msg);
+            return;
+        }
         let config = get_configuration(session);
         if let Ok((_, config_file)) = &config {
             session.sync_odoo.config_file = Some(config_file.clone());
@@ -1511,6 +1522,10 @@ impl Odoo {
                 watchers: vec![
                     FileSystemWatcher {
                         glob_pattern: GlobPattern::String("**/*.{py,pyi,xml,csv,js,ts}".to_string()),
+                        kind: Some(WatchKind::Change | WatchKind::Create | WatchKind::Delete),
+                    },
+                    FileSystemWatcher {
+                        glob_pattern: GlobPattern::String("**/odoo.conf".to_string()),
                         kind: Some(WatchKind::Change | WatchKind::Create | WatchKind::Delete),
                     },
                 ],
@@ -2436,7 +2451,7 @@ impl Odoo {
         session.file_mgr()
         .get_processed_workspace_folders()
         .iter()
-        .any(|(_, ws_dir)| path.starts_with(ws_dir) && path.ends_with("odools.toml"))
+        .any(|(_, ws_dir)| path.starts_with(ws_dir) && (path.ends_with("odools.toml") || path.ends_with("odoo.conf")))
     }
 
     /// Checks if the given path is a configuration file and handles the update accordingly.

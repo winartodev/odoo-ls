@@ -65,7 +65,8 @@ pub(super) fn specs() -> Vec<FieldSpec> {
             .triggers_restart()
             .merge(ListControlledBy(AddonsMerge))
             .stage(ResolvePaths, stages::canon_addons_paths)
-            .stage(AutoDetectPaths, stages::infer_addons),
+            .stage(AutoDetectPaths, stages::infer_addons)
+            .stage(PostMergeProcessing, stages::add_odoo_core_addons),
         FieldSpec::new(AddonsMerge, "addons_merge", MergeMethod).local(),
         // Preserve a symlinked leaf: a venv's `bin/python` is a symlink to the
         // base interpreter, and resolving it would hide the venv from Python's

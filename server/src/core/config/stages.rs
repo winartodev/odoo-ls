@@ -398,6 +398,31 @@ pub(super) fn infer_addons(
     Ok(())
 }
 
+/// Once `odoo_path` is known, add `<odoo_path>/odoo/addons` to `addons_paths`: Odoo does not
+/// list it in `addons_path`. Runs after `odoo_path` inference (`OdooPath` precedes `AddonsPaths`).
+pub(super) fn add_odoo_core_addons(
+    profile: &mut Profile,
+    key: ConfigKey,
+    _ctx: &PipelineCtx,
+) -> Result<(), String> {
+    let Some(odoo_path) = profile.scalar_str(ConfigKey::OdooPath) else {
+        return Ok(());
+    };
+    let core = Path::new(&odoo_path.value).join("odoo").join("addons").sanitize();
+    if !is_addon_path(&core) {
+        return Ok(());
+    }
+    let mut items = match profile.values.remove(&key) {
+        Some(ConfigValue::List(v)) => v,
+        _ => Vec::new(),
+    };
+    if !items.iter().any(|i| *i.value() == core) {
+        items.push(Sourced::with_sources(core, odoo_path.sources));
+    }
+    profile.values.insert(key, ConfigValue::List(items));
+    Ok(())
+}
+
 /// Global inference (after cross-workspace merge): when `odoo_path` is unset,
 /// detect it from a workspace folder root, then from immediate children.
 /// Detecting more than one rejects all candidates and leaves it unset.

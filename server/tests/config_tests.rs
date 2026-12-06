@@ -3299,3 +3299,153 @@ additional_languages = ["<script>alert(1)</script>"]
     );
     assert!(html.contains("&lt;script&gt;"), "the value should be HTML-escaped");
 }
+
+// ===========================================================================
+// odoo.conf sync (PRD-00)
+// ===========================================================================
+
+/// Write `<dir>/odoo.conf` with the given `addons_path` value.
+fn write_odoo_conf<P: PathChild>(dir: &P, addons_path: &str) {
+    dir.child("odoo.conf")
+        .write_str(&format!("[options]\nhttp_port = 8069\naddons_path = {addons_path}\n"))
+        .unwrap();
+}
+
+const EMPTY_DEFAULT: &str = "[[config]]\nname = \"default\"\n";
+
+#[test]
+fn odoo_conf_addons_path_is_used() {
+    let mut cfg = Cfg::new();
+    let ws = cfg.ws("ws");
+    let a = cfg.dir("a");
+    let b = cfg.dir("b");
+    make_addon(&a, "mod_a");
+    make_addon(&b, "mod_b");
+    write_odools(&ws, EMPTY_DEFAULT);
+    write_odoo_conf(&ws, &format!("{},{}", canonicalized(a.path()), canonicalized(b.path())));
+
+    let addons = cfg.default().addons_paths();
+    assert!(addons.contains(&canonicalized(a.path())));
+    assert!(addons.contains(&canonicalized(b.path())));
+}
+
+#[test]
+fn odoo_conf_relative_duplicate_and_spaced_entries() {
+    let mut cfg = Cfg::new();
+    let ws = cfg.ws("ws");
+    make_addon(&ws.child("rel"), "mod_r");
+    write_odools(&ws, EMPTY_DEFAULT);
+    write_odoo_conf(&ws, " rel , ./rel,, rel ");
+
+    let addons = cfg.default().addons_paths();
+    let rel = canonicalized(ws.child("rel").path());
+    assert_eq!(addons.iter().filter(|p| **p == rel).count(), 1);
+}
+
+#[test]
+fn odoo_conf_ignored_without_odools_toml() {
+    let mut cfg = Cfg::new();
+    let ws = cfg.ws("ws");
+    let a = cfg.dir("a");
+    make_addon(&a, "mod_a");
+    write_odoo_conf(&ws, &canonicalized(a.path()));
+
+    assert!(!cfg.default().addons_paths().contains(&canonicalized(a.path())));
+}
+
+#[test]
+fn odoo_conf_missing_path_is_reported() {
+    let mut cfg = Cfg::new();
+    let ws = cfg.ws("ws");
+    let gone = cfg.temp.child("gone_addons");
+    write_odools(&ws, EMPTY_DEFAULT);
+    write_odoo_conf(&ws, &gone.path().to_string_lossy());
+
+    cfg.message("gone_addons");
+}
+
+#[test]
+fn odoo_conf_merges_with_odools_toml_addons_paths() {
+    let mut cfg = Cfg::new();
+    let ws = cfg.ws("ws");
+    let a = cfg.dir("a");
+    let extra = cfg.dir("extra");
+    make_addon(&a, "mod_a");
+    make_addon(&extra, "mod_x");
+    write_odools(&ws, &format!(
+        "[[config]]\nname = \"default\"\naddons_paths = [\"{}\"]\n",
+        canonicalized(extra.path())
+    ));
+    write_odoo_conf(&ws, &canonicalized(a.path()));
+
+    let addons = cfg.default().addons_paths();
+    assert!(addons.contains(&canonicalized(a.path())));
+    assert!(addons.contains(&canonicalized(extra.path())));
+}
+
+#[test]
+fn odoo_conf_applies_to_named_profiles() {
+    let mut cfg = Cfg::new();
+    let ws = cfg.ws("ws");
+    let a = cfg.dir("a");
+    make_addon(&a, "mod_a");
+    write_odools(&ws, "[[config]]\nname = \"dev\"\n");
+    write_odoo_conf(&ws, &canonicalized(a.path()));
+
+    assert!(cfg.entry("dev").addons_paths().contains(&canonicalized(a.path())));
+}
+
+#[test]
+fn odoo_core_addons_added_when_odoo_path_known() {
+    let mut cfg = Cfg::new();
+    let ws = cfg.ws("ws");
+    let odoo = cfg.dir("odoo_src");
+    make_odoo(&odoo);
+    make_addon(&odoo.child("odoo").child("addons"), "base");
+    write_odools(&ws, &format!(
+        "[[config]]\nname = \"default\"\nodoo_path = \"{}\"\n",
+        canonicalized(odoo.path())
+    ));
+
+    let core = canonicalized(odoo.child("odoo").child("addons").path());
+    assert!(cfg.default().addons_paths().contains(&core));
+}
+
+#[test]
+fn odoo_core_addons_not_duplicated() {
+    let mut cfg = Cfg::new();
+    let ws = cfg.ws("ws");
+    let odoo = cfg.dir("odoo_src");
+    make_odoo(&odoo);
+    make_addon(&odoo.child("odoo").child("addons"), "base");
+    let core = canonicalized(odoo.child("odoo").child("addons").path());
+    write_odools(&ws, &format!(
+        "[[config]]\nname = \"default\"\nodoo_path = \"{}\"\naddons_paths = [\"{core}\"]\n",
+        canonicalized(odoo.path())
+    ));
+
+    assert_eq!(cfg.default().addons_paths().iter().filter(|p| **p == core).count(), 1);
+}
+
+#[test]
+fn odoo_core_addons_absent_without_odoo_path() {
+    let mut cfg = Cfg::new();
+    let ws = cfg.ws("ws");
+    write_odools(&ws, EMPTY_DEFAULT);
+    let addons = cfg.default().addons_paths();
+    assert!(!addons.iter().any(|p| p.ends_with("odoo/addons")));
+}
+
+#[test]
+fn workspace_is_required() {
+    let cfg = Cfg::new();
+    let mut session = mock_session(&cfg.workspaces);
+    let msg = odoo_ls_server::core::config::missing_workspace_message(&mut session)
+        .expect("no workspace folder must produce a message");
+    assert!(msg.contains("odools.toml") && msg.contains("odoo.conf"), "{msg}");
+
+    let mut cfg = Cfg::new();
+    cfg.ws("ws");
+    let mut session = mock_session(&cfg.workspaces);
+    assert!(odoo_ls_server::core::config::missing_workspace_message(&mut session).is_none());
+}

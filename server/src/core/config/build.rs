@@ -159,7 +159,9 @@ fn resolve_workspace(
         }
         let cfg = dir.join(CONFIG_FILE);
         if cfg.is_file() {
-            let file_set = into_set(parse_file(&cfg)?);
+            let mut file_set = into_set(parse_file(&cfg)?);
+            // `odoo.conf` next to this `odools.toml` is the source of truth for addons paths.
+            super::odoo_conf::merge_sibling_odoo_conf(&mut file_set, dir)?;
             // `acc` is the deeper (already-merged) set → it is the child.
             acc = merge_sets_child_wins(&acc, &file_set);
         }

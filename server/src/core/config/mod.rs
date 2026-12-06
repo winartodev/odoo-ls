@@ -7,6 +7,7 @@ pub mod render;
 
 mod build;
 mod config_key_spec;
+mod odoo_conf;
 mod parse;
 mod paths;
 mod runtime;
@@ -30,6 +31,20 @@ use crate::utils::HashMap;
 
 /// The runtime configuration map (profile name → resolved config).
 type ConfigMap = HashMap<String, ConfigEntry>;
+
+/// The server needs a workspace folder (holding `odools.toml` and `odoo.conf`) to run as an
+/// Odoo enhancer. Returns the message to show the user when none was provided.
+pub fn missing_workspace_message(session: &mut SessionInfo) -> Option<String> {
+    if session.sync_odoo.config_path.is_some()
+        || !session.file_mgr().get_processed_workspace_folders().is_empty()
+    {
+        return None;
+    }
+    Some(
+        "No workspace folder is open. Open a workspace folder that contains an odools.toml and an odoo.conf: OdooLS needs it to find your Odoo and addons paths."
+            .to_string(),
+    )
+}
 
 /// Resolve configuration for the session's workspace folders + config file into
 /// the runtime config map and the render `ConfigView`.

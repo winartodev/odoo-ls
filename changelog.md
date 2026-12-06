@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Server
+
+- The `addons_path` of an `odoo.conf` placed next to an `odools.toml` is now read automatically (re-read when the file changes) and merged into `addons_paths`. `odools.toml` only needs overrides. Missing paths are reported in the config diagnostics.
+- `<odoo_path>/odoo/addons` is added to `addons_paths` automatically once `odoo_path` is known.
+- Starting without any workspace folder now shows an explicit error asking to open a folder with `odools.toml` and `odoo.conf`.
+- `scripts/odoo_conf_to_odools.py --check` validates `odoo.conf` against `odools.toml` for CI.
+
 ## [1.6.2] - 2026/11/04 - Fixes
 
 ### Server
