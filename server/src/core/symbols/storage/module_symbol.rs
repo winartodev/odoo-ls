@@ -22,6 +22,13 @@ pub struct ModuleSymbol {
     pub module_name: OYarn,
     pub dir_name: OYarn,
     pub depends: Vec<(OYarn, TextRange)>,
+    /// Modules named in a list `auto_install`, with the range of the string
+    pub auto_install: Vec<(OYarn, TextRange)>,
+    /// Non-empty values of `pre_init_hook`, `post_init_hook`, `uninstall_hook` and `post_load`:
+    /// (manifest key, function name, range of the string)
+    pub hooks: Vec<(OYarn, OYarn, TextRange)>,
+    /// Value of the `category` key, when it is a string
+    pub category: Option<OYarn>,
     pub(in crate::core::symbols) all_depends: HashSet<OYarn>, //computed all depends to avoid too many recomputations
     pub(in crate::core::symbols) data: Vec<(String, TextRange)>,
     pub xml_ids: HashMap<OYarn, WeakSet<XmlId>>, //Reference to xmlNode declaring xml_id. Can be from python or xml file.
@@ -74,6 +81,9 @@ impl ModuleSymbol {
             xml_ids: HashMap::default(),
             dir_name,
             depends,
+            auto_install: Vec::new(),
+            hooks: Vec::new(),
+            category: None,
             all_depends: HashSet::default(),
             data: Vec::new(),
             parent,

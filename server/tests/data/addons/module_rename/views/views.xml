@@ -1,0 +1,23 @@
+<odoo>
+    <record id="ren_base_form" model="ir.ui.view">
+        <field name="name">ren.base.form</field>
+        <field name="model">ren.base</field>
+        <field name="arch" type="xml">
+            <form>
+                <field name="title"/>
+            </form>
+        </field>
+    </record>
+    <record id="ren_other_form" model="ir.ui.view">
+        <field name="name">ren.other.form</field>
+        <field name="model">ren.other</field>
+        <field name="arch" type="xml">
+            <form>
+                <field name="title"/>
+            </form>
+        </field>
+    </record>
+    <record id="ren_base_rec" model="ren.base">
+        <field name="title">Hello</field>
+    </record>
+</odoo>

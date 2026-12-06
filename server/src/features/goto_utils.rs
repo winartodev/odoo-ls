@@ -11,6 +11,7 @@ use crate::features::config_param::ConfigParamFeature;
 use crate::features::context_key::ContextKeyFeature;
 use crate::features::decimal_precision::DecimalPrecisionFeature;
 use crate::features::http_route::HttpRouteFeature;
+use crate::features::manifest::ManifestFeature;
 use crate::features::features_utils::{FeaturesUtils, SegmentPick, StringResolution};
 use crate::utils::HashSet;
 use crate::{
@@ -167,6 +168,9 @@ impl GotoUtils {
         let Some(py_ast) = session.file_mgr()[file_info].file_info_ast.ast.as_py_ast().cloned() else {
             return vec![];
         };
+        if let Some(sources) = ManifestFeature::definition_sources(session, file_symbol, file_info, offset) {
+            return sources;
+        }
         if let Some(sources) = ConfigParamFeature::definition_sources(session, file_symbol, file_info, offset) {
             return sources;
         }
@@ -309,7 +313,8 @@ impl GotoUtils {
                     },
                     _ => {
                         if let Some(file) = session.st().get_file(*symbol_key) {
-                            let path = session.st().path(file).to_string();
+                            // `file_path`: for a module or a package, `path` is the directory, not its `__init__.py`
+                            let path = session.st().file_path(file).to_string();
                             let range = if session.st().has_range(*symbol_key) {
                                 let file_mgr = session.file_mgr();
                                 let file_info = file_mgr.get_file_info(&path).map(|fik| &file_mgr[fik]);

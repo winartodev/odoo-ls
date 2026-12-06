@@ -313,6 +313,14 @@ OLS04019, DiagnosticSetting::Error, "Unknown action value for a tuple element. V
 */
 OLS04020, DiagnosticSetting::Error, "Unexpected tuple length. Tuple should be {0} elements long.",
 /**
+* A hook of the manifest (pre_init_hook, post_init_hook, uninstall_hook, post_load) names a function that is not defined in, or imported by, the __init__.py of the module
+*/
+OLS04021, DiagnosticSetting::Error, "Hook function '{0}' ({1}) is not defined in the __init__.py of module {2}",
+/**
+* A module listed in auto_install of the manifest is not found in the addons paths
+*/
+OLS04022, DiagnosticSetting::Error, "Module {0} lists {1} in auto_install but it is not found. Please review your addons paths",
+/**
 * Parsing error in XML file
 */
 OLS05000, DiagnosticSetting::Error, "Unable to parse XML file: {0}",

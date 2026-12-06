@@ -68,6 +68,27 @@ impl ModuleSymbol {
                 }
             }
         }
+        // auto_install triggers only have to exist. They are not dependencies of this module.
+        let auto_install = session.st()[symbol_key].auto_install.clone();
+        for (trigger, range) in auto_install {
+            let found = match session.st()[odoo_addons].get_child(&trigger) {
+                Some(SymbolKey::Module(_)) => true,
+                Some(_) => false,
+                None => create_module_from_name(session, odoo_addons, &trigger).is_ok(),
+            };
+            if found {
+                continue;
+            }
+            let entry = session.st().get_entry(symbol_key);
+            session.ep_mgr_mut()[entry].not_found_symbols.insert(symbol_key.into());
+            session.st_mut()[symbol_key].not_found_paths.push((BuildSteps::ARCH, vec![Sy!("odoo"), Sy!("addons"), trigger.clone()]));
+            if let Some(diagnostic_base) = create_diagnostic(session, DiagnosticCode::OLS04022, &[&name, &trigger]) {
+                diagnostics.push(Diagnostic {
+                    range: FileMgr::textRange_to_temporary_Range(&range),
+                    ..diagnostic_base
+                });
+            }
+        }
         (diagnostics, loaded)
     }
 

@@ -7,7 +7,7 @@ use crate::core::config_param_index::ConfigParamEntry;
 use crate::core::context_key_index::ContextKeyEntry;
 use crate::core::decimal_precision_index::DecimalPrecisionEntry;
 use crate::core::http_route_index::HttpRouteEntry;
-use crate::core::file_mgr::{AstKind, FileInfo, PreloadedFile};
+use crate::core::file_mgr::{AstKind, FileInfo, FileInfoKey, PreloadedFile};
 use crate::core::js_module_scope;
 use crate::core::module_load_order::sort_by_load_order;
 use crate::core::pre_parser::{PreParseCache, PreParser};
@@ -26,6 +26,7 @@ use crate::lsp_types_custom::{ConfigDiagnosticAction, ConfigDiagnosticMessage, C
 use crate::odoo_version::OdooVersion;
 use crate::features::document_symbols::DocumentSymbolFeature;
 use crate::features::references::{ReferenceFeature, ReferenceTarget};
+use crate::features::rename::RenameFeature;
 use crate::features::workspace_symbols::WorkspaceSymbolFeature;
 use crate::features::declaration::DeclarationFeature;
 use crate::features::completion::CompletionFeature;
@@ -1830,6 +1831,51 @@ impl Odoo {
             }
         }
         Ok(None)
+    }
+
+    /// Resolve the opened file behind a request uri, for the requests that only handle real python, xml and csv files.
+    fn rename_target_file(session: &mut SessionInfo, uri: &Uri) -> Option<(SourceFileKey, FileInfoKey)> {
+        let uri = uri.to_string();
+        let path = FileMgr::uri2pathname(uri.as_str());
+        if ![".py", ".pyi", ".xml", ".csv"].iter().any(|ext| uri.ends_with(ext)) {
+            return None;
+        }
+        let file_symbol = SyncOdoo::get_symbol_of_opened_file(session, Path::new(&path))?;
+        if SyncOdoo::is_non_main_manifest_file(session.st(), session.ep_mgr(), file_symbol, Path::new(&path)) {
+            return None;
+        }
+        let file_info = session.file_mgr().get_file_info(&path)?;
+        if !session.file_mgr()[file_info].file_info_ast.ast.is_built() {
+            FileInfo::prepare_ast(session, file_info);
+        }
+        Some((file_symbol, file_info))
+    }
+
+    pub fn handle_prepare_rename(session: &mut SessionInfo, params: TextDocumentPositionParams) -> Result<Option<PrepareRenameResponse>, ResponseError> {
+        if session.sync_odoo.state_init == InitState::NOT_READY {
+            return Ok(None);
+        }
+        session.log_message(MessageType::INFO, format!("Prepare rename requested on {} at {} - {}",
+            *params.text_document.uri, params.position.line, params.position.character));
+        let Some((file_symbol, file_info)) = Self::rename_target_file(session, &params.text_document.uri) else {
+            return Ok(None);
+        };
+        RenameFeature::prepare_rename(session, file_symbol, file_info, params.position.line, params.position.character)
+            .map_err(|message| ResponseError { code: ErrorCode::RequestFailed as i32, message, data: None })
+    }
+
+    pub fn handle_rename(session: &mut SessionInfo, params: RenameParams) -> Result<Option<WorkspaceEdit>, ResponseError> {
+        if session.sync_odoo.state_init == InitState::NOT_READY {
+            return Ok(None);
+        }
+        let position = params.text_document_position;
+        session.log_message(MessageType::INFO, format!("Rename requested on {} at {} - {}",
+            *position.text_document.uri, position.position.line, position.position.character));
+        let Some((file_symbol, file_info)) = Self::rename_target_file(session, &position.text_document.uri) else {
+            return Ok(None);
+        };
+        RenameFeature::rename(session, file_symbol, file_info, position.position.line, position.position.character, &params.new_name)
+            .map_err(|message| ResponseError { code: ErrorCode::RequestFailed as i32, message, data: None })
     }
 
     pub fn handle_autocomplete(session: &mut SessionInfo ,params: CompletionParams) -> Result<Option<CompletionResponse>, ResponseError> {

@@ -27,6 +27,7 @@ pub mod ols03302;
 pub mod ols03304;
 pub mod ols03305;
 pub mod ols04000_1_to_20;
+pub mod ols04021_22_manifest_hooks;
 pub mod ols05000s;
 pub mod ols05073_74;
 pub mod implicit_class_method_no_ols_01007;

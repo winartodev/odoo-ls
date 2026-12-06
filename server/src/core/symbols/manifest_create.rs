@@ -9,6 +9,10 @@ use crate::{constants::{DEBUG_STEPS, DiagnosticSource}, core::{diagnostics::{Dia
 
 
 
+/// Manifest keys whose string value names a function of the `__init__.py` of the module.
+/// `pre_init_hook`, `post_init_hook` and `uninstall_hook` are called with `env`, `post_load` without argument.
+pub const MANIFEST_HOOK_KEYS: [&str; 4] = ["pre_init_hook", "post_init_hook", "uninstall_hook", "post_load"];
+
 impl ModuleSymbol {
 
     pub fn load_manifest_content(session: &mut SessionInfo, module_key: ModuleKey) {
@@ -65,6 +69,14 @@ impl ModuleSymbol {
                                 ModuleSymbol::load_manifest_name(session, module_key, &mut res, key_literal, value);
                             } else if key_str == "depends" {
                                 ModuleSymbol::load_manifest_depends(session, module_key, &mut res, key_literal, value);
+                            } else if key_str == "auto_install" {
+                                ModuleSymbol::load_manifest_auto_install(session, module_key, value);
+                            } else if MANIFEST_HOOK_KEYS.contains(&key_str) {
+                                ModuleSymbol::load_manifest_hook(session, module_key, key_str, value);
+                            } else if key_str == "category" {
+                                if let Expr::StringLiteral(category) = value {
+                                    session.st_mut()[module_key].category = Some(oyarn!("{}", category.value));
+                                }
                             } else if key_str == "data" || key_str == "demo" {
                                 ModuleSymbol::load_manifest_data(session, module_key, &mut res, key_literal, value, false);
                             } else if key_str == "other_files" {
@@ -151,6 +163,31 @@ impl ModuleSymbol {
                 }
             }
         }
+    }
+
+    /// `auto_install` is either a bool or a list of module names. Only the list is kept: a bool has nothing to check.
+    fn load_manifest_auto_install(session: &mut SessionInfo, module_key: ModuleKey, value: &Expr) {
+        let Expr::List(list) = value else {
+            return;
+        };
+        for elt in list.elts.iter() {
+            if let Expr::StringLiteral(name) = elt {
+                let name = oyarn!("{}", name.value);
+                session.st_mut()[module_key].auto_install.push((name, elt.range()));
+            }
+        }
+    }
+
+    /// An empty string is the Odoo default, meaning no hook.
+    fn load_manifest_hook(session: &mut SessionInfo, module_key: ModuleKey, key: &str, value: &Expr) {
+        let Expr::StringLiteral(name) = value else {
+            return;
+        };
+        if name.value.to_str().is_empty() {
+            return;
+        }
+        let name = oyarn!("{}", name.value);
+        session.st_mut()[module_key].hooks.push((oyarn!("{}", key), name, value.range()));
     }
 
     fn load_manifest_data(session: &mut SessionInfo, module_key: ModuleKey, diagnostics: &mut Vec<Diagnostic>, key_literal: &ExprStringLiteral, value: &Expr, xml_only: bool) {

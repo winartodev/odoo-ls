@@ -20,6 +20,7 @@ use crate::features::context_key::ContextKeyFeature;
 use crate::features::decimal_precision::DecimalPrecisionFeature;
 use crate::features::features_utils::FeaturesUtils;
 use crate::features::http_route::{HttpRouteArg, HttpRouteFeature};
+use crate::features::manifest::ManifestFeature;
 use crate::features::method_override::MethodOverrideFeature;
 use crate::threads::SessionInfo;
 use crate::tree::OYarnExt;
@@ -74,7 +75,7 @@ impl CompletionFeature {
             context.trigger_kind == lsp_types::CompletionTriggerKind::INVOKED
         });
         let override_items = MethodOverrideFeature::items(session, file_symbol, file_info, offset);
-        let response = ContextKeyFeature::complete(session, file_symbol, file_info, offset).or_else(|| complete_vec_stmt(ast, session, file_symbol, offset)).or_else(|| {
+        let response = ManifestFeature::complete(session, file_symbol, file_info, offset).or_else(|| ContextKeyFeature::complete(session, file_symbol, file_info, offset)).or_else(|| complete_vec_stmt(ast, session, file_symbol, offset)).or_else(|| {
             if is_completion_invoked {
                 // Only complete names on empty result if invoked manually not with trigger character
                 // This avoid autocompleting on every dot or parenthesis or comma, which is not always wanted

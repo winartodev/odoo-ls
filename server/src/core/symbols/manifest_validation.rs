@@ -41,6 +41,19 @@ impl ModuleSymbol {
                 session.ep_mgr_mut()[main_entry].not_found_symbols_for_models.insert(module_key.into());
             }
         }
+        // The hooks are names of the `__init__.py` of the module, which is the module symbol itself.
+        // An import (`from .hooks import post_init`) is a symbol of that file as well.
+        let hooks = session.st()[module_key].hooks.clone();
+        let dir_name = session.st()[module_key].dir_name.clone();
+        for (key, name, range) in hooks {
+            if session.st().get_content_symbol(module_key.into(), &name, u32::MAX).symbols.is_empty()
+                && let Some(diagnostic) = create_diagnostic(session, DiagnosticCode::OLS04021, &[&name, &key, &dir_name]) {
+                    diagnostics.push(Diagnostic {
+                        range: Range::new(Position::new(range.start().to_u32(), 0), Position::new(range.end().to_u32(), 0)),
+                        ..diagnostic
+                    });
+                }
+        }
         let manifest_path = Path::new(&root_path).join("__manifest__.py");
         let manifest_file_info = session.file_mgr().get_file_info(&manifest_path.sanitize_cow()).expect("file not found in cache");
         session.file_mgr_mut()[manifest_file_info].replace_diagnostics(DiagnosticSource::PY_VALIDATION, diagnostics);
