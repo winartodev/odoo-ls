@@ -318,25 +318,54 @@ impl FeaturesUtils {
     /// First elements of the terms of a domain expression: the string literals that name a field
     /// path, in `[('a', '=', 1), '|', ...]` and in the concatenation of such lists.
     pub fn domain_field_literals(domain: &Expr) -> Vec<&ExprStringLiteral> {
-        match domain {
-            Expr::List(list) => list.elts.iter().filter_map(|term| {
-                let elts = match term {
-                    Expr::Tuple(tuple) => &tuple.elts,
-                    Expr::List(list) => &list.elts,
-                    _ => return None,
-                };
-                match elts.first() {
-                    Some(Expr::StringLiteral(literal)) => Some(literal),
-                    _ => None,
-                }
-            }).collect(),
+        let terms = match domain {
+            Expr::List(list) => &list.elts,
+            Expr::Tuple(tuple) => &tuple.elts,
             Expr::BinOp(bin_op) if bin_op.op == ruff_python_ast::Operator::Add => {
                 let mut literals = FeaturesUtils::domain_field_literals(&bin_op.left);
                 literals.extend(FeaturesUtils::domain_field_literals(&bin_op.right));
-                literals
+                return literals;
             },
-            _ => vec![],
-        }
+            _ => return vec![],
+        };
+        // Logical operators ('|', '&', '!') are plain strings: they are not terms
+        terms.iter().filter_map(|term| {
+            let elts = match term {
+                Expr::Tuple(tuple) => &tuple.elts,
+                Expr::List(list) => &list.elts,
+                _ => return None,
+            };
+            match elts.first() {
+                Some(Expr::StringLiteral(literal)) => Some(literal),
+                _ => None,
+            }
+        }).collect()
+    }
+
+    /// The term of a domain written as a list or a tuple (or a concatenation of them) that has a
+    /// string under `offset` as one of its elements: the index of the element in the term, and
+    /// the string.
+    pub fn domain_term_at(domain: &Expr, offset: usize) -> Option<(usize, &ExprStringLiteral)> {
+        let terms = match domain {
+            Expr::List(list) => &list.elts,
+            Expr::Tuple(tuple) => &tuple.elts,
+            Expr::BinOp(bin_op) if bin_op.op == ruff_python_ast::Operator::Add => {
+                return FeaturesUtils::domain_term_at(&bin_op.left, offset)
+                    .or_else(|| FeaturesUtils::domain_term_at(&bin_op.right, offset));
+            },
+            _ => return None,
+        };
+        terms.iter().find_map(|term| {
+            let elts = match term {
+                Expr::Tuple(tuple) => &tuple.elts,
+                Expr::List(list) => &list.elts,
+                _ => return None,
+            };
+            elts.iter().enumerate().find_map(|(index, elt)| match elt {
+                Expr::StringLiteral(literal) if offset > literal.range.start().to_usize() && offset <= literal.range.end().to_usize() => Some((index, literal)),
+                _ => None,
+            })
+        })
     }
 
     /// Field paths of a domain written as text, as their byte ranges in `domain`. Empty when the
@@ -354,31 +383,46 @@ impl FeaturesUtils {
         }).collect()
     }
 
-    /// The `domain=` (or `ui_domain=`) of a field declaration, when it is a string.
-    pub fn field_domain_string(call_expr: &ExprCall) -> Option<&ExprStringLiteral> {
-        call_expr.arguments.keywords.iter().find_map(|keyword| match (&keyword.arg, &keyword.value) {
-            (Some(arg), Expr::StringLiteral(literal)) if matches!(arg.id.as_str(), "domain" | "ui_domain") => Some(literal),
+    /// The `domain=` (or `ui_domain=`) of a field declaration.
+    pub fn field_domain(call_expr: &ExprCall) -> Option<&Expr> {
+        call_expr.arguments.keywords.iter().find_map(|keyword| match &keyword.arg {
+            Some(arg) if matches!(arg.id.as_str(), "domain" | "ui_domain") => Some(&keyword.value),
             _ => None,
         })
     }
 
-    /// The field symbols named by the paths of a domain written as a string, with the range of
-    /// each segment in the file, resolved from the model `base`. With `SegmentPick::Cursor`, only
-    /// the segment under the cursor is kept. A domain that is not valid, and paths whose text in
-    /// the file is not the one of the string (escapes, split parts), give nothing.
-    pub fn domain_string_field_symbols(session: &mut SessionInfo, base: SymbolKey, from_module: Option<ModuleKey>, domain: &ExprStringLiteral, pick: SegmentPick) -> Vec<(SymbolKey, TextRange)> {
-        let text = domain.value.to_str();
+    /// The field symbol of each segment of `path`, resolved from `base`, with its range in the
+    /// file. `path` is the text of `literal` from `start` on. With `SegmentPick::Cursor`, only the
+    /// segment under the cursor is kept. A text that is not the one written in the file (escapes,
+    /// split parts) gives nothing.
+    fn path_field_symbols(session: &mut SessionInfo, base: SymbolKey, from_module: Option<ModuleKey>, literal: &ExprStringLiteral, start: usize, path: &str, pick: SegmentPick) -> Vec<(SymbolKey, TextRange)> {
         let mut results = vec![];
-        for span in FeaturesUtils::domain_field_spans(text) {
-            for (segment, symbols) in FeaturesUtils::resolve_field_path(session, base, from_module, &text[span.clone()]) {
-                let Some(range) = AstUtils::range_in_file(domain, span.start + segment.start, span.start + segment.end) else {
-                    continue;
-                };
-                if let SegmentPick::Cursor(offset) = pick
-                    && !range.contains_inclusive(TextSize::new(offset as u32)) {
-                    continue;
-                }
-                results.extend(symbols.into_iter().map(|symbol| (symbol, range)));
+        for (segment, symbols) in FeaturesUtils::resolve_field_path(session, base, from_module, path) {
+            let Some(range) = AstUtils::range_in_file(literal, start + segment.start, start + segment.end) else {
+                continue;
+            };
+            if let SegmentPick::Cursor(offset) = pick
+                && !range.contains_inclusive(TextSize::new(offset as u32)) {
+                continue;
+            }
+            results.extend(symbols.into_iter().map(|symbol| (symbol, range)));
+        }
+        results
+    }
+
+    /// The field symbols named by the paths of a domain, written as a string or as a list, with
+    /// the range of each segment in the file, resolved from the model `base`. A domain that is not
+    /// valid gives nothing.
+    pub fn domain_field_symbols(session: &mut SessionInfo, base: SymbolKey, from_module: Option<ModuleKey>, domain: &Expr, pick: SegmentPick) -> Vec<(SymbolKey, TextRange)> {
+        let mut results = vec![];
+        if let Expr::StringLiteral(domain) = domain {
+            let text = domain.value.to_str();
+            for span in FeaturesUtils::domain_field_spans(text) {
+                results.extend(FeaturesUtils::path_field_symbols(session, base, from_module, domain, span.start, &text[span.clone()], pick));
+            }
+        } else {
+            for literal in FeaturesUtils::domain_field_literals(domain) {
+                results.extend(FeaturesUtils::path_field_symbols(session, base, from_module, literal, 0, literal.value.to_str(), pick));
             }
         }
         results
@@ -574,16 +618,20 @@ impl FeaturesUtils {
         keyword: &Keyword,
         pick: SegmentPick,
     ) -> Vec<(SymbolKey, TextRange)> {
-        // The domain of a relational field written as a string: its field paths are about the comodel
-        if let Expr::StringLiteral(domain) = &keyword.value
-            && keyword.arg.as_ref().is_some_and(|kw_arg| ["domain", "ui_domain"].contains(&kw_arg.id.as_str())) {
-            if domain.range != string.range {
+        // The domain of a relational field: its field paths are about the comodel
+        if keyword.arg.as_ref().is_some_and(|kw_arg| ["domain", "ui_domain"].contains(&kw_arg.id.as_str())) {
+            let in_domain = match &keyword.value {
+                Expr::StringLiteral(domain) => domain.range == string.range,
+                value => FeaturesUtils::domain_field_literals(value).iter().any(|literal| literal.range == string.range),
+            };
+            if !in_domain {
                 return vec![];
             }
             let Some(comodel) = FeaturesUtils::field_call_comodel(session, scope, from_module, call_expr) else {
                 return vec![];
             };
-            return FeaturesUtils::domain_string_field_symbols(session, comodel, from_module, domain, pick);
+            return FeaturesUtils::domain_field_symbols(session, comodel, from_module, &keyword.value, pick)
+                .into_iter().filter(|(_, range)| string.range.contains_range(*range)).collect();
         }
         // We only process the `related` and `depends` keyword arguments
         if keyword.arg.as_ref().filter(|kw_arg| ["related", "depends"].contains(&kw_arg.id.as_str())).is_none(){

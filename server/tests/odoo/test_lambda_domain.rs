@@ -233,3 +233,125 @@ fn test_field_domain_strings() {
     let labels = complete_labels(&mut session, &file, line, col);
     assert!(!labels.iter().any(|l| l == "country_id" || l == "="), "the third element has no completion, got {:?}", labels);
 }
+
+fn list_file() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/addons/module_lambda_domain/models/lambda_list_fields.py")
+}
+
+fn hover_text(session: &mut SessionInfo, path: &Path, line: u32, character: u32) -> Option<String> {
+    let path = path.sanitize();
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(session, Path::new(&path)).expect("file symbol");
+    let file_info = session.file_mgr().get_file_info(&path).expect("file info");
+    common::get_hover_markdown(session, file_symbol, file_info, line, character)
+}
+
+#[test]
+fn test_field_domain_lists() {
+    let (mut odoo, config) = common::setup_server(true);
+    let mut session = common::create_init_session(&mut odoo, config);
+    let file = list_file();
+    let models = models_file();
+    let domain_fields = domain_file();
+
+    let (section_bom_line, _) = position(&models, "bom_id = fields.Many2one('lambda.bom')", "bom_id", 0);
+    let (section_parent_line, _) = position(&models, "parent_id = fields.Many2one('lambda.section')", "parent_id", 0);
+    let (section_name_line, _) = position(&models, "name = fields.Char()", "name", 0);
+    let (partner_line, _) = position(&domain_fields, "partner_id = fields.Many2one('lambda.partner')", "partner_id", 0);
+    let (country_line, _) = position(&domain_fields, "country_id = fields.Many2one('lambda.country')", "country_id", 0);
+    let models_uri = "module_lambda_domain/models/lambda_models.py";
+    let fields_uri = "module_lambda_domain/models/lambda_domain_fields.py";
+    let has_target = |targets: &[(String, u32)], uri: &str, line: u32| targets.iter().any(|(u, l)| u.ends_with(uri) && *l == line);
+
+    // Definition on the first element of the terms, resolved on the comodel
+    let (line, col) = position(&file, "domain=[('bom_id', '=', False)", "'bom_id'", 2);
+    assert!(has_target(&def_targets(&mut session, &file, line, col), models_uri, section_bom_line), "bom_id");
+    let (line, col) = position(&file, "domain=[('bom_id', '=', False)", "'parent_id'", 2);
+    assert!(has_target(&def_targets(&mut session, &file, line, col), models_uri, section_parent_line), "parent_id");
+    let (line, col) = position(&file, "domain=[('bom_id', '=', False)", "'name'", 2);
+    assert!(has_target(&def_targets(&mut session, &file, line, col), models_uri, section_name_line), "name");
+
+    // Path, segment by segment
+    let (line, col) = position(&file, "('partner_id.country_id'", "partner_id", 2);
+    assert!(has_target(&def_targets(&mut session, &file, line, col), fields_uri, partner_line), "first segment");
+    let (line, col) = position(&file, "('partner_id.country_id'", "country_id", 2);
+    assert!(has_target(&def_targets(&mut session, &file, line, col), fields_uri, country_line), "second segment");
+    let (line, col) = position(&file, "('partner_id.nope'", "nope", 1);
+    assert!(def_targets(&mut session, &file, line, col).is_empty(), "unknown segment");
+
+    // Logical operators are not field names; terms around them still resolve
+    let (line, col) = position(&file, "list_logic_id", "'|'", 1);
+    assert!(def_targets(&mut session, &file, line, col).is_empty(), "'|' is not a field");
+    let (line, col) = position(&file, "list_logic_id", "'bom_id'", 2);
+    assert!(has_target(&def_targets(&mut session, &file, line, col), models_uri, section_bom_line), "term after '|'");
+    let (line, col) = position(&file, "list_logic_id", "'parent_id'", 2);
+    assert!(has_target(&def_targets(&mut session, &file, line, col), models_uri, section_parent_line), "term after '!'");
+    // ui_domain, wrapped in a tuple
+    let (line, col) = position(&file, "list_tuple_id", "'bom_id'", 2);
+    assert!(has_target(&def_targets(&mut session, &file, line, col), models_uri, section_bom_line), "ui_domain tuple");
+    // concatenation of lists, and non-ASCII text before a term
+    let (line, col) = position(&file, "list_plus_id", "'parent_id'", 2);
+    assert!(has_target(&def_targets(&mut session, &file, line, col), models_uri, section_parent_line), "concatenated lists");
+    let (line, col) = position(&file, "list_accent_id", "'parent_id'", 2);
+    assert!(has_target(&def_targets(&mut session, &file, line, col), models_uri, section_parent_line), "after non-ASCII text");
+    // operator: no definition
+    let (line, col) = position(&file, "domain=[('bom_id', '=', False)", "'='", 1);
+    assert!(def_targets(&mut session, &file, line, col).is_empty(), "operator");
+
+    // Invalid domain: no panic, and the rest of the file works
+    let (line, col) = position(&file, "list_broken_id", "'bom_id'", 2);
+    let _ = def_targets(&mut session, &file, line, col);
+    let (line, col) = position(&file, "list_after_broken_id", "'parent_id'", 2);
+    assert!(has_target(&def_targets(&mut session, &file, line, col), models_uri, section_parent_line), "field after a broken domain");
+
+    // Hover
+    let (line, col) = position(&file, "domain=[('bom_id', '=', False)", "'bom_id'", 2);
+    let hover = hover_text(&mut session, &file, line, col).unwrap_or_default();
+    assert!(hover.contains("bom_id"), "hover on a field of a list domain, got {:?}", hover);
+
+    // References of a field list its uses in list domains
+    let (line, col) = position(&models, "bom_id = fields.Many2one('lambda.bom')", "bom_id", 1);
+    let refs = reference_lines(&mut session, &models, line, col);
+    for pattern in ["list_lines_id", "list_logic_id", "list_tuple_id", "list_typing_id"] {
+        let (l, _) = position(&file, pattern, pattern, 0);
+        // `list_lines_id` declares its domain some lines below its name
+        let l = if pattern == "list_lines_id" { position(&file, "domain=[('bom_id', '=', False)", "domain", 0).0 } else { l };
+        assert!(refs.iter().any(|(u, ln)| u.ends_with("lambda_list_fields.py") && *ln == l), "use in `{}` missing from {:?}", pattern, refs);
+    }
+    // From a use in a path (the current file is always searched)
+    let (line, col) = position(&file, "('partner_id.country_id'", "country_id", 2);
+    let refs = reference_lines(&mut session, &file, line, col);
+    let (path_line, _) = position(&file, "list_path_id", "list_path_id", 0);
+    assert!(refs.iter().any(|(u, l)| u.ends_with("lambda_list_fields.py") && *l == path_line), "path segment use missing from {:?}", refs);
+
+    // Completion in half-typed terms
+    let original = std::fs::read_to_string(&file).unwrap();
+    let typing = original.replacen(
+        "list_typing_id = fields.Many2one('lambda.section', domain=[('bom_id', '=', 1)])",
+        "list_typing_id = fields.Many2one('lambda.section', domain=[('bo', '=', 1)])\n    list_typing2_id = fields.Many2one('lambda.owner', domain=[('partner_id.co', '=', 1)])\n    list_typing3_id = fields.Many2one('lambda.section', domain=[('bom_id', '', 1)])\n    list_typing4_id = fields.Many2one('lambda.owner', domain=[('partner_id.zz', '=', 1)])\n    list_typing5_id = fields.Many2one('lambda.owner', domain=[('partner_id', 'pa', 1)])\n    list_typing6_id = fields.Many2one('lambda.section', domain=['|', ('', '=', 1)], ui_domain=[('', '=', 1)])\n    list_typing7_id = fields.Many2one('lambda.section', domain=[('bom_id', '=', 'zz')])",
+        1);
+    simulate_change(&mut session, &file, &typing, 2);
+    let (line, col) = position_in(&typing, "list_typing_id", "'bo'", 3);
+    let labels = complete_labels(&mut session, &file, line, col);
+    assert!(labels.iter().any(|l| l == "bom_id"), "bom_id should be offered from the comodel, got {:?}", labels);
+    assert!(!labels.iter().any(|l| l == "parent_id"), "the typed prefix filters the fields, got {:?}", labels);
+    let (line, col) = position_in(&typing, "list_typing2_id", "'partner_id.co'", 14);
+    let labels = complete_labels(&mut session, &file, line, col);
+    assert!(labels.iter().any(|l| l == "country_id"), "second segment of the path, got {:?}", labels);
+    assert!(!labels.iter().any(|l| l == "partner_id"), "only fields of the comodel of the first segment, got {:?}", labels);
+    let (line, col) = position_in(&typing, "list_typing3_id", "'', 1", 1);
+    let labels = complete_labels(&mut session, &file, line, col);
+    assert!(labels.iter().any(|l| l == "="), "operators in the second element, got {:?}", labels);
+    let (line, col) = position_in(&typing, "list_typing4_id", "'partner_id.zz'", 14);
+    assert!(complete_labels(&mut session, &file, line, col).is_empty(), "unknown segment must offer nothing");
+    let (line, col) = position_in(&typing, "list_typing6_id", "('', '=', 1)", 2);
+    let labels = complete_labels(&mut session, &file, line, col);
+    for expected in ["bom_id", "parent_id", "name"] {
+        assert!(labels.iter().any(|l| l == expected), "{} should be offered after a logical operator, got {:?}", expected, labels);
+    }
+    assert!(!labels.iter().any(|l| l == "list_lines_id"), "fields of the model itself must not be offered, got {:?}", labels);
+    let (line, col) = position_in(&typing, "list_typing6_id", "ui_domain=[('", 13);
+    assert!(complete_labels(&mut session, &file, line, col).iter().any(|l| l == "parent_id"), "ui_domain");
+    let (line, col) = position_in(&typing, "list_typing7_id", "'zz'", 3);
+    let labels = complete_labels(&mut session, &file, line, col);
+    assert!(!labels.iter().any(|l| l == "bom_id" || l == "="), "the third element has no completion, got {:?}", labels);
+}

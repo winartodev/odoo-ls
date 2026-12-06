@@ -2052,15 +2052,15 @@ impl Evaluation {
         diagnostics
     }
 
-    /// A field used in the domain, written as a string, of a relational field declaration
+    /// A field used in the domain (a string or a list) of a relational field declaration
     fn search_reference_in_field_domain(session: &mut SessionInfo, expr_call: &ExprCall, parent: SymbolKey) {
-        let Some(domain) = FeaturesUtils::field_domain_string(expr_call) else { return };
+        let Some(domain) = FeaturesUtils::field_domain(expr_call) else { return };
         // The search is paused: the resolution of the field must not record hits by itself
         let Some(search) = session.sync_odoo.evaluation_search.take() else { return };
         if let ReferenceTarget::Symbols(searched) = &search {
             let from_module = session.st().find_module(parent);
             if let Some(comodel) = FeaturesUtils::field_call_comodel(session, parent, from_module, expr_call) {
-                let hits = FeaturesUtils::domain_string_field_symbols(session, comodel, from_module, domain, SegmentPick::All);
+                let hits = FeaturesUtils::domain_field_symbols(session, comodel, from_module, domain, SegmentPick::All);
                 session.sync_odoo.evaluation_search = Some(search.clone());
                 for (symbol, range) in hits {
                     if searched.contains(&symbol) {
