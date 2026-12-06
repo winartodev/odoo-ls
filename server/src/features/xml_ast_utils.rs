@@ -1,5 +1,6 @@
 use crate::{
     core::{
+        xml_eval_context,
         model::Model,
         odoo::SyncOdoo,
         symbols::{
@@ -46,6 +47,7 @@ impl XmlAstUtils {
         }
         if node.is_element() {
             XmlAstUtils::scan_format_xml_id_under_cursor(session, node, offset, from_module, results, on_dep_only);
+            XmlAstUtils::scan_eval_ref_under_cursor(session, node, offset, from_module, results, on_dep_only);
             match node.tag_name().name()  {
                 "record" => {
                     XmlAstUtils::visit_record(session, node, offset, from_module, scope, results, on_dep_only);
@@ -239,6 +241,25 @@ impl XmlAstUtils {
             });
             if let Some((inner, range)) = hit {
                 XmlAstUtils::add_xml_id_result(session, &inner, file_module.into(), range.clone(), results, on_dep_only);
+                results.1 = Some(range);
+                return;
+            }
+        }
+    }
+
+    /// The `ref('xml_id')` of an `eval=` or `search=` attribute (`<field>`, `<value>`, `<function>`).
+    fn scan_eval_ref_under_cursor(session: &mut SessionInfo, node: &Node, offset: usize, from_module: Option<ModuleKey>, results: &mut (Vec<SymbolKey>, Option<Range<usize>>), on_dep_only: bool) {
+        let Some(file_module) = from_module else { return };
+        if !xml_eval_context::is_eval_element(node.tag_name().name()) {
+            return;
+        }
+        let doc_text = node.document().input_text();
+        for attr in node.attributes().filter(|attr| xml_eval_context::is_eval_attribute(attr.name())) {
+            let value = attr.range_value();
+            if offset < value.start || offset > value.end { continue; }
+            if let Some(range) = xml_eval_context::ref_at(doc_text, value.start, value.end, offset) {
+                let xml_id = doc_text[range.clone()].to_string();
+                XmlAstUtils::add_xml_id_result(session, &xml_id, file_module.into(), range.clone(), results, on_dep_only);
                 results.1 = Some(range);
                 return;
             }

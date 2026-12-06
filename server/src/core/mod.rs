@@ -37,4 +37,5 @@ pub mod tsserver_bridge;
 pub mod tsserver_paths;
 pub mod xml_arch_builder;
 pub mod xml_arch_builder_rng_validation;
+pub mod xml_eval_context;
 pub mod xml_validation;

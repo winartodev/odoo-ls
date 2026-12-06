@@ -1,6 +1,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+pub mod eval_context;
 pub mod odoo_upgrade_import;
 pub mod ols01000;
 pub mod ols01001;

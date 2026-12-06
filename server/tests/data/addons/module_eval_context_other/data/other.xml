@@ -1,0 +1,6 @@
+<odoo>
+    <record id="grp_ec_other" model="res.groups">
+        <field name="name">EC Other</field>
+        <field name="implied_ids" eval="[(4, ref('module_eval_context.grp_ec_user')), (4, ref('grp_ec_other'))]"/>
+    </record>
+</odoo>

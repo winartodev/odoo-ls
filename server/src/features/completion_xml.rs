@@ -20,7 +20,9 @@ use crate::core::symbols::ModuleSymbol;
 use crate::core::symbols::storage::SymbolTable;
 use crate::core::symbols::storage::xml::xml_field_symbol::XmlFieldName;
 use crate::core::symbols::symbol_keys::{ModuleKey, SourceFileKey, SymbolKey, VariableKey, XmlId};
+use crate::core::xml_eval_context;
 use crate::features::features_utils::FeaturesUtils;
+use crate::features::xml_expr_completion::{self, ExprWant};
 use crate::threads::SessionInfo;
 
 /// Most items an answer holds. Core and enterprise hold tens of thousands of XML ids: the typed
@@ -84,6 +86,8 @@ enum Want {
     Model,
     Field { model: String },
     Selection { model: String, field: String },
+    /// Names of the evaluation context of a Python expression, as `(name, type)`
+    Variables(Vec<(String, String)>),
 }
 
 /// Which records an XML id attribute accepts.
@@ -134,6 +138,7 @@ impl XmlCompletionFeature {
             Want::Model => (model_items(session, current, &request.prefix), false),
             Want::Field { model } => (field_items(session, current, model, &request.prefix), false),
             Want::Selection { model, field } => (selection_items(session, current, model, field, &request.prefix), false),
+            Want::Variables(names) => (variable_items(names, &request.prefix), false),
         };
         if items.is_empty() {
             return None;
@@ -420,6 +425,11 @@ fn attr_request(session: &mut SessionInfo, current: ModuleKey, text: &str, offse
     let whole = start..end;
     let value = tag.attr(attr).unwrap_or_default();
     let in_arch = arch_index(ancestors).is_some();
+    if xml_eval_context::is_eval_element(&tag.name) && xml_eval_context::is_eval_attribute(attr) {
+        // Only the id inside `ref('...')` is completed in an expression
+        let range = xml_eval_context::ref_at(text, start, end, offset)?;
+        return id_request(id_want(IdFilter::Any), range, text, offset);
+    }
     let single = |want: Want| id_request(want, whole.clone(), text, offset);
     let groups = || {
         let range = value_segment(text, start, end, offset, true, true);
@@ -535,6 +545,19 @@ fn text_request(session: &mut SessionInfo, current: ModuleKey, text: &str, offse
     let record = data_record(&ancestors[..ancestors.len() - 1])?;
     let model = record.attr("model")?;
     let field_name = field.attr("name")?;
+    if let Some(expr) = xml_expr_completion::complete_text(session, text, offset, run_start, model, field_name) {
+        let want = match expr.want {
+            ExprWant::Variables(names) => Want::Variables(names),
+            ExprWant::Fields { model, chain } => {
+                let mut model = model;
+                for field in &chain {
+                    model = comodel_name(session, current, &model, field)?;
+                }
+                Want::Field { model }
+            },
+        };
+        return Some(Request { want, range: expr.range, prefix: expr.prefix });
+    }
     // The typed word: without the white space around it, up to the next tag
     let before = text.get(run_start..offset)?;
     let seg_start = offset - before.trim_start().len();
@@ -720,6 +743,16 @@ fn id_items(session: &mut SessionInfo, current: ModuleKey, filter: &IdFilter, qu
         ..Default::default()
     }).collect();
     (items, truncated)
+}
+
+fn variable_items(names: &[(String, String)], prefix: &str) -> Vec<CompletionItem> {
+    names.iter().filter(|(name, _)| name.starts_with(prefix)).map(|(name, detail)| CompletionItem {
+        label: name.clone(),
+        kind: Some(if detail.is_empty() { CompletionItemKind::KEYWORD } else { CompletionItemKind::VARIABLE }),
+        detail: (!detail.is_empty()).then(|| detail.clone()),
+        sort_text: Some(name.clone()),
+        ..Default::default()
+    }).collect()
 }
 
 fn model_items(session: &mut SessionInfo, current: ModuleKey, prefix: &str) -> Vec<CompletionItem> {

@@ -614,6 +614,12 @@ OLS05076, DiagnosticSetting::Warning, "Duplicate declaration of field '{0}'. Onl
 */
 OLS05077, DiagnosticSetting::Warning, "With t-inherit-mode:'extend', t-name is irrelevant and can be removed",
 /**
+* A Python expression stored in an XML file reads a name that its evaluation context does not
+* define, that is not a builtin of `safe_eval` and not bound by the expression itself. Today this
+* covers the `domain_force` of `ir.rule`, whose context is `user`, `company_ids` and `company_id`.
+*/
+OLS05078, DiagnosticSetting::Warning, "Name '{0}' is not defined in the evaluation context of '{1}'",
+/**
 * Template not found
 */
 OLS06000, DiagnosticSetting::Error, "Template not found",

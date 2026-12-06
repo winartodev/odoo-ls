@@ -3,6 +3,8 @@ use crate::{constants::BuildStatus, core::{entry_point::EntryPointMgr, file_mgr:
 use lsp_types::{Diagnostic, Position, Range};
 use tracing::info;
 
+use crate::core::xml_eval_context;
+
 use crate::{constants::DiagnosticSource, core::{symbols::{storage::SymbolTable, symbol_keys::{XmlAssetKey, XmlDataKey, XmlDeleteKey, XmlMenuItemKey, XmlRecordKey, XmlTemplateKey}}}};
 use crate::{
     constants::{BuildSteps, MissingDataSource, OYarn, DEBUG_STEPS},
@@ -66,6 +68,11 @@ impl XmlValidator {
         let (file_info, loaded) = FileMgr::get_or_recreate_file_info(session, self.xml_symbol.into());
         if !loaded {
             return;
+        }
+        if self.is_in_main_ep
+            && let Some(text) = session.file_mgr()[file_info].file_info_ast.text_document.as_ref().map(|td| td.contents().to_string())
+        {
+            diagnostics.extend(xml_eval_context::validate_expressions(session, self.xml_symbol, &text));
         }
         session.file_mgr_mut()[file_info].replace_diagnostics(DiagnosticSource::XML_VALIDATION, diagnostics);
         FileInfo::publish_diagnostics(session, file_info);

@@ -1,5 +1,6 @@
 use crate::{
     constants::SymType, core::{
+        xml_eval_context,
         file_mgr::FileMgr,
         symbols::{
             storage::SymbolTable, symbol_keys::{ModuleKey, SymbolKey, XmlFileKey}
@@ -36,6 +37,7 @@ impl XmlAstReferenceVisitor {
     fn visit_node<'a>(session: &mut SessionInfo<'_>, node: &Node<'a, '_>, from_module: Option<ModuleKey>, scope: XmlScope<'a>, results: &mut Vec<Range<usize>>, target: &ReferenceTarget) {
         if node.is_element() {
             XmlAstReferenceVisitor::scan_format_xml_id_refs(session.st(), node, from_module, target, results);
+            XmlAstReferenceVisitor::scan_eval_refs(session.st(), node, from_module, target, results);
             match node.tag_name().name()  {
                 "record" => {
                     XmlAstReferenceVisitor::visit_record(session, node, from_module, scope, results, target);
@@ -199,6 +201,23 @@ impl XmlAstReferenceVisitor {
                     results.push(range);
                 }
             });
+        }
+    }
+
+    /// `ref('xml_id')` in the `eval=` and `search=` attributes of `<field>`, `<value>`, `<function>`.
+    fn scan_eval_refs(symbol_table: &SymbolTable, node: &Node, from_module: Option<ModuleKey>, target: &ReferenceTarget, results: &mut Vec<Range<usize>>) {
+        let ReferenceTarget::String(target_str) = target else { return };
+        if !xml_eval_context::is_eval_element(node.tag_name().name()) {
+            return;
+        }
+        let module_dir = from_module.map(|m| symbol_table[m].name.as_str());
+        let doc_text = node.document().input_text();
+        for attr in node.attributes().filter(|attr| xml_eval_context::is_eval_attribute(attr.name())) {
+            let value = attr.range_value();
+            let Some(raw) = doc_text.get(value.clone()) else { continue };
+            results.extend(xml_eval_context::eval_refs(raw, value.start).into_iter()
+                .filter(|found| xml_eval_context::ref_matches(&found.xml_id, module_dir, target_str))
+                .map(|found| found.range));
         }
     }
 

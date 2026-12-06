@@ -13,6 +13,7 @@ mod test_decimal_precision;
 mod test_http_route;
 mod test_env_attributes;
 mod test_env_subscript;
+mod test_eval_context;
 mod test_get_symbol;
 mod test_hooks;
 mod test_language;
