@@ -1,5 +1,6 @@
 pub mod ast_utils;
 pub mod completion;
+pub mod config_param;
 pub mod declaration;
 pub mod definition;
 pub mod document_symbols;

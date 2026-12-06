@@ -13,6 +13,7 @@ use crate::constants::{
     BuildStatus, BuildSteps, DEBUG_STEPS, DEBUG_STEPS_ONLY_INTERNAL, DiagnosticSource, LAMBDA_NAME, OYarn, SymType
 };
 use crate::core::build_scheduler::BuildScheduler;
+use crate::core::config_param_index::{ConfigParamEntry, collect_python_entries};
 use crate::core::entry_point::EntryPointKey;
 use crate::core::evaluation::{Evaluation, EvaluationValue};
 use crate::core::file_mgr::FileInfoKey;
@@ -143,6 +144,12 @@ impl PythonArchBuilder {
                 old
             };
             self.visit_node(session, ast);
+            if self.file_mode {
+                let entries = collect_python_entries(ast).into_iter()
+                    .map(|(key, side, range)| ConfigParamEntry { key, side, file: self.file, range })
+                    .collect();
+                session.sync_odoo.set_config_params(self.file, entries);
+            }
             session.current_noqa = old_noqa;
             session.noqas_stack = old_stack_noqa;
             self._resolve_all_symbols(session);
@@ -151,6 +158,7 @@ impl PythonArchBuilder {
                 BuildScheduler::queue(session, self.sym_stack[0].unwrap_buildable_key());
             }
         } else if self.file_mode {
+            session.sync_odoo.remove_config_param_source(self.file);
             session.st_mut().set_build_status(self.sym_stack[0].unwrap_buildable_key(), BuildSteps::ARCH, BuildStatus::DONE);
             if matches!(symbol, SymbolKey::Module(_)) {
                 //even if there is no __init__.py, we need to go to rebuild_arch and validation to validate the manifest

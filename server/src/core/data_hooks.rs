@@ -1,5 +1,6 @@
 //! Hooks for XML/CSV data file events.
 
+use crate::core::config_param_index::{CONFIG_PARAM_MODEL, ConfigParamEntry, ConfigParamSide};
 use crate::core::odoo::SyncOdoo;
 use crate::core::symbols::storage::xml::xml_field_symbol::XmlFieldName;
 use crate::core::symbols::symbol_keys::{SourceFileKey, XmlRecordKey};
@@ -33,6 +34,30 @@ static record_creation_hooks: LazyLock<Vec<RecordCreationHook>> = LazyLock::new(
                     return;
                 };
                 SyncOdoo::add_language(session, &text, source_file);
+            },
+        },
+        // Hook: Index the keys of ir.config_parameter records (XML only)
+        RecordCreationHook {
+            models: vec![CONFIG_PARAM_MODEL],
+            func: |session, source_file, record_key| {
+                if !matches!(source_file, SourceFileKey::XmlFile(_)) {
+                    return;
+                }
+                let st = session.st();
+                let Some(&field_key) = st[record_key].fields().get(XmlFieldName::Key.as_str()) else {
+                    return;
+                };
+                let field = &st[field_key];
+                let Some(text) = field.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) else {
+                    return;
+                };
+                let entry = ConfigParamEntry {
+                    key: text.to_string(),
+                    side: ConfigParamSide::Set,
+                    file: source_file,
+                    range: field.text_range.unwrap_or(field.range),
+                };
+                session.sync_odoo.add_config_param(entry);
             },
         },
     ]
@@ -72,6 +97,11 @@ static file_unload_hooks: LazyLock<Vec<FileUnloadHook>> = LazyLock::new(|| {
         // Hook: Remove language codes when data file is unloaded
         func: |session, file| {
             SyncOdoo::remove_language_source(session, file);
+        },
+    }, FileUnloadHook {
+        // Hook: Remove ir.config_parameter keys when data file is unloaded
+        func: |session, file| {
+            session.sync_odoo.remove_config_param_source(file);
         },
     }]
 });

@@ -8,6 +8,7 @@
 - `<odoo_path>/odoo/addons` is added to `addons_paths` automatically once `odoo_path` is known.
 - Starting without any workspace folder now shows an explicit error asking to open a folder with `odools.toml` and `odoo.conf`.
 - `scripts/odoo_conf_to_odools.py --check` validates `odoo.conf` against `odools.toml` for CI.
+- Add completion, go to definition and references for the keys of `ir.config_parameter` (`get_param`, `set_param`, `get_/set_` bool/int/str, `config_parameter=` on fields, and XML records).
 
 ## [1.6.2] - 2026/11/04 - Fixes
 

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="param_dep" model="ir.config_parameter">
+        <field name="key">cp.dep_key</field>
+        <field name="value">1</field>
+    </record>
+</odoo>

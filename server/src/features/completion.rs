@@ -14,6 +14,7 @@ use crate::core::symbols::{FunctionSymbol, ModuleSymbol};
 use crate::core::symbols::symbol_keys::{ClassKey, ModuleKey, SourceFileKey, SymbolKey};
 use crate::core::symbols::storage::SymbolTable;
 use crate::features::ast_utils::AstUtils;
+use crate::features::config_param::ConfigParamFeature;
 use crate::features::features_utils::FeaturesUtils;
 use crate::threads::SessionInfo;
 use crate::tree::OYarnExt;
@@ -45,6 +46,7 @@ pub enum ExpectedType {
     EXTERNAL_FIELD(OYarn), // Like in inverse_name='field_name', we attach the comodel_name
     METHOD_NAME,
     INHERITS,
+    CONFIG_PARAM,
 }
 
 pub struct CompletionFeature;
@@ -613,6 +615,13 @@ fn complete_call(session: &mut SessionInfo, file: SourceFileKey, expr_call: &ruf
                     return complete_expr(arg, session, file, offset, is_param, &[ExpectedType::METHOD_NAME]);
                 }
             }
+            if arg_index == 0
+                && callable_sym.typ() == SymType::FUNCTION
+                && let Expr::StringLiteral(_) = arg
+                && ConfigParamFeature::call_side(session, file, expr_call, arg.range()).is_some()
+            {
+                return complete_expr(arg, session, file, offset, is_param, &[ExpectedType::CONFIG_PARAM]);
+            }
             // if class get __init__ method, we need to get the argument from there
             let func_key = if callable_sym.typ() == SymType::CLASS {
                 if let Some(&SymbolKey::Function(init_method)) = SymbolTable::get_member_symbol(session, callable_sym, "__init__", from_module, false, false, true, false, false).0.first() {
@@ -870,6 +879,25 @@ fn complete_string_literal(session: &mut SessionInfo, file: SourceFileKey, expr_
             },
             ExpectedType::CLASS(_) => {},
             ExpectedType::INHERITS => {},
+            ExpectedType::CONFIG_PARAM => {
+                let prefix = expr_string_literal.value.to_str();
+                let prefix_head = match prefix.rfind('.') {
+                    Some(index) => &prefix[..=index],
+                    None => "",
+                };
+                for (key, module) in ConfigParamFeature::completion_keys(session, file, prefix, expr_string_literal.range()) {
+                    items.push(CompletionItem {
+                        insert_text: key.strip_prefix(prefix_head).map(|s| s.to_string()),
+                        label: key,
+                        kind: Some(lsp_types::CompletionItemKind::CONSTANT),
+                        label_details: module.map(|module| CompletionItemLabelDetails {
+                            detail: None,
+                            description: Some(module),
+                        }),
+                        ..Default::default()
+                    });
+                }
+            },
         }
     }
     Some(CompletionResponse::List(CompletionList {

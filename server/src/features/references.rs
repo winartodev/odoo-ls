@@ -25,6 +25,7 @@ use ruff_python_ast::{
     StmtAssert, StmtAssign, StmtAugAssign, StmtClassDef, StmtFunctionDef, StmtIf, StmtMatch,
     StmtRaise, StmtReturn, StmtTry, StmtTypeAlias, StmtWith,
 };
+use crate::features::config_param::ConfigParamFeature;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use tracing::error;
 use crate::utils::HashSet;
@@ -62,6 +63,12 @@ impl ReferenceFeature {
         //We want to search for references of the definition, and not the current symbol. Let's use definition feature for that
         BuildScheduler::process_rebuilds(session, false);
         let ast_kind = session.file_mgr()[file_info].file_info_ast.ast.kind();
+        if ast_kind == AstKind::PythonAst {
+            let offset = session.file_mgr()[file_info].position_to_offset(line, character, session.sync_odoo.encoding);
+            if let Some(locations) = ConfigParamFeature::references(session, file_symbol, file_info, offset) {
+                return Some(locations);
+            }
+        }
         let def_sources = match ast_kind {
             AstKind::Pending => return None,
             AstKind::PythonAst => {

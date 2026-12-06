@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="param_outside" model="ir.config_parameter">
+        <field name="key">cp.outside</field>
+        <field name="value">1</field>
+    </record>
+</odoo>

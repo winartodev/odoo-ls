@@ -87,6 +87,10 @@ impl<K: Eq + Hash + Copy, V> WeakMap<K, V> {
         self.map.remove(key)
     }
 
+    pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        self.map.insert(key, value)
+    }
+
     /// iterate over values of valid keys
     pub fn iter_valid_values(&mut self, table: &impl KeyValidator<K>) -> impl Iterator<Item = &V> {
         self.map.retain(|k, _| table.is_key_valid(*k));

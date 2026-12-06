@@ -7,6 +7,7 @@ use ruff_text_size::TextRange;
 use crate::constants::PackageType;
 use crate::core::file_mgr::FileInfoKey;
 use crate::core::symbols::symbol_keys::{ModuleKey, SourceFileKey};
+use crate::features::config_param::ConfigParamFeature;
 use crate::features::features_utils::{FeaturesUtils, SegmentPick, StringResolution};
 use crate::utils::HashSet;
 use crate::{
@@ -163,6 +164,9 @@ impl GotoUtils {
         let Some(py_ast) = session.file_mgr()[file_info].file_info_ast.ast.as_py_ast().cloned() else {
             return vec![];
         };
+        if let Some(sources) = ConfigParamFeature::definition_sources(session, file_symbol, file_info, offset) {
+            return sources;
+        }
         let (analyse_ast_result, _range, expr, string_ctx) = AstUtils::get_symbols(session, &py_ast, file_symbol, offset as u32);
         if analyse_ast_result.evaluations.is_empty() {
             return vec![];
