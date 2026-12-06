@@ -15,6 +15,7 @@ use crate::core::symbols::symbol_keys::{ClassKey, ModelSymbolKey, ModuleKey, Pyt
 use crate::{constants::*, oyarn};
 use crate::core::symbols::{ModuleSymbol};
 use crate::features::decimal_precision::DecimalPrecisionFeature;
+use crate::features::http_route::HttpRouteFeature;
 use crate::threads::SessionInfo;
 use crate::utils::{PathSanitizer as _};
 use crate::S;
@@ -182,6 +183,7 @@ impl PythonValidator {
         for stmt in vec_ast.iter() {
             match stmt {
                 Stmt::FunctionDef(f) => {
+                    self.diagnostics.extend(HttpRouteFeature::validate_function(session, self.file, f));
                     let sym = session.st().get_positioned_symbol(*self.sym_stack.last().unwrap(), &f.name, &f.range);
                     if let Some(sym) = sym {
                         if session.st().ready_for_step(sym.unwrap_buildable_key(), BuildSteps::ARCH) {

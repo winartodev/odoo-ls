@@ -220,6 +220,17 @@ OLS03303, DiagnosticSetting::Warning, "Model {0} is already defined in XML. This
 */
 OLS03304, DiagnosticSetting::Warning, "Unknown decimal precision '{0}'. No decimal.precision record with this name was found in this module or its dependencies (a module may be missing from 'depends')",
 /**
+* The value given to `type` or `methods` of `@http.route` is not valid. `type` is `http` or `json` up to
+* Odoo 18 and `http` or `jsonrpc` from Odoo 19 (`json` is a deprecated alias there). `methods` takes HTTP
+* verbs (GET, POST, HEAD, PUT, DELETE, CONNECT, OPTIONS, TRACE, PATCH), whatever the case.
+*/
+OLS03305, DiagnosticSetting::Warning, "Invalid value '{0}' for '{1}' of @http.route",
+/**
+* The value given to `auth` of `@http.route` has no method `_auth_method_<value>` on the model `ir.http`
+* in this module or its dependencies. `user`, `public` and `none` are always accepted.
+*/
+OLS03306, DiagnosticSetting::Warning, "Unknown authentication method '{0}' for @http.route. No method '_auth_method_{0}' was found on ir.http in this module or its dependencies",
+/**
 * A __manifest__.py file should be evaluated with a literal_eval to a single dictionary.
 * Do not store any other information in it.
 */

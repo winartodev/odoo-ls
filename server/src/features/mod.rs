@@ -7,6 +7,7 @@ pub mod decimal_precision;
 pub mod declaration;
 pub mod definition;
 pub mod document_symbols;
+pub mod http_route;
 pub mod features_utils;
 pub mod goto_utils;
 pub mod hover;

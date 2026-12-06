@@ -2,6 +2,7 @@ use lsp_server::{ErrorCode, ResponseError};
 use lsp_types::{Location, SymbolKind, WorkspaceLocation, WorkspaceSymbol, WorkspaceSymbolResponse};
 use ruff_text_size::{TextRange, TextSize};
 
+use crate::features::http_route::HttpRouteFeature;
 use crate::{S, constants::SymType, core::{entry_point::EntryPointType, file_mgr::{Ast, FileMgr}, symbols::{storage::{SymbolTable, XmlDataParent}, symbol_keys::{SourceFileKey, SymbolKey, XmlTemplateKey}}}, threads::SessionInfo, utils::{HashSet, string_fuzzy_contains}};
 
 /// The prefix OWL template names are offered under, mirroring the `xmlid.` one already used for
@@ -52,6 +53,9 @@ impl WorkspaceSymbolFeature {
             return Err(cancelled());
         }
         WorkspaceSymbolFeature::browse_owl_templates(session, &query, can_resolve_location_range, &mut symbols);
+        for (symbol, path, range) in HttpRouteFeature::workspace_symbols(session, &query) {
+            WorkspaceSymbolFeature::add_symbol_to_results(session, symbol.kind, &symbol.name, &path, symbol.container_name, Some(range), can_resolve_location_range, &mut symbols);
+        }
         Ok(Some(WorkspaceSymbolResponse::Nested(symbols)))
     }
 

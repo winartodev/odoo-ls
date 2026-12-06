@@ -9,6 +9,7 @@ mod test_config_param;
 mod test_context_key;
 mod test_controller;
 mod test_decimal_precision;
+mod test_http_route;
 mod test_env_attributes;
 mod test_env_subscript;
 mod test_get_symbol;

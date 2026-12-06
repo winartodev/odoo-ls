@@ -13,6 +13,7 @@
 - Add completion, go to definition and references for the names of `decimal.precision` (`digits=` and `min_display_digits=` of `Float` fields, `precision_get`, and XML records), and the diagnostic OLS03304 (Warning) for a name that is not declared in the module or its dependencies.
 - Add completion of method overrides in the body of a model class: typing a method name (or `def ` then a name) offers the methods of the model's ancestors and inserts the signature, the `@api.model`, `@api.model_create_multi` and `@api.depends(...)` decorators and a `super()` call.
 - Add auto-import for Python names: completion of a name that is not imported yet offers classes, functions and constants of the current module, its dependencies and the Odoo core, and selecting one adds the `from ... import ...` line (merged into an existing import of the same module, `odoo` names always from `odoo`).
+- Add `@http.route` support: workspace symbols for the paths of controller routes (`route` imported from `odoo.http`, also aliased), completion of `auth`, `type` and `methods` values and of the decorator keyword names, go to definition from `auth='...'` to `_auth_method_<name>` of `ir.http`, and the diagnostics OLS03305 (invalid `type` or `methods`) and OLS03306 (unknown `auth`), both Warning.
 
 ## [1.6.2] - 2026/11/04 - Fixes
 

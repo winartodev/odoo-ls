@@ -19,6 +19,7 @@ use crate::features::config_param::ConfigParamFeature;
 use crate::features::context_key::ContextKeyFeature;
 use crate::features::decimal_precision::DecimalPrecisionFeature;
 use crate::features::features_utils::FeaturesUtils;
+use crate::features::http_route::{HttpRouteArg, HttpRouteFeature};
 use crate::features::method_override::MethodOverrideFeature;
 use crate::threads::SessionInfo;
 use crate::tree::OYarnExt;
@@ -52,6 +53,7 @@ pub enum ExpectedType {
     INHERITS,
     CONFIG_PARAM,
     DECIMAL_PRECISION,
+    HTTP_ROUTE(HttpRouteArg),
 }
 
 pub struct CompletionFeature;
@@ -543,7 +545,7 @@ fn complete_decorator_call(
         },
         _ => {return None;}
     };
-    if decorator_args.args.is_empty(){
+    if decorator_args.args.is_empty() && decorator_args.keywords.is_empty() {
         return None; // All the decorators we handle have at least one arg for now
     }
     let scope = session.st().get_scope_symbol(file, offset as u32, false);
@@ -562,6 +564,9 @@ fn complete_decorator_call(
         let Some(dec_sym) = decorator_eval_sym_weak.weak.upgrade(session.st()) else {
             continue;
         };
+        if let Some(response) = complete_http_route(session, file, offset, decorator, dec_sym) {
+            return Some(response);
+        }
         let dec_sym_tree = session.st().get_tree(dec_sym);
         let is_18_1_or_later = session.sync_odoo.version >= (18, 1);
         let expected_types = if (!is_18_1_or_later && dec_sym_tree.0.ends_with_strs(&["odoo", "api"])) ||
@@ -586,6 +591,24 @@ fn complete_decorator_call(
         }
     }
     None
+}
+
+/// Completion in the arguments of `@http.route(...)`: the values of `auth`, `type` and `methods`,
+/// and the names of the other arguments
+fn complete_http_route(session: &mut SessionInfo, file: SourceFileKey, offset: usize, decorator: &Decorator, dec_sym: SymbolKey) -> Option<CompletionResponse> {
+    let Expr::Call(call) = &decorator.expression else { return None };
+    if !HttpRouteFeature::is_route_symbol(session, dec_sym) {
+        return None;
+    }
+    if let Some((string, arg)) = HttpRouteFeature::value_at(call, offset) {
+        return complete_string_literal(session, file, string, offset, false, &[ExpectedType::HTTP_ROUTE(arg)]);
+    }
+    let name = call.arguments.args.iter().skip(1).find_map(|arg| match arg {
+        Expr::Name(name) if offset > name.range().start().to_usize() && offset <= name.range().end().to_usize() => Some(name),
+        _ => None,
+    })?;
+    let prefix = &name.id.as_str()[..offset - name.range().start().to_usize()];
+    Some(CompletionResponse::Array(HttpRouteFeature::keyword_items(session, dec_sym, prefix)))
 }
 
 fn complete_call(session: &mut SessionInfo, file: SourceFileKey, expr_call: &ruff_python_ast::ExprCall, offset: usize, is_param: bool, expected_type: &[ExpectedType]) -> Option<CompletionResponse> {
@@ -895,6 +918,10 @@ fn complete_string_literal(session: &mut SessionInfo, file: SourceFileKey, expr_
             },
             ExpectedType::CLASS(_) => {},
             ExpectedType::INHERITS => {},
+            ExpectedType::HTTP_ROUTE(arg) => {
+                let prefix = ConfigParamFeature::typed_prefix(expr_string_literal, offset);
+                items.extend(HttpRouteFeature::completion_items(session, file, *arg, &prefix));
+            },
             ExpectedType::DECIMAL_PRECISION => {
                 let prefix = ConfigParamFeature::typed_prefix(expr_string_literal, offset);
                 let prefix_head = match prefix.rfind([' ', '.']) {
