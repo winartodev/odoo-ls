@@ -10,6 +10,7 @@ pub mod features_utils;
 pub mod goto_utils;
 pub mod hover;
 pub mod js_references;
+pub mod method_override;
 pub mod node_index_ast;
 pub mod owl_expr;
 pub mod owl_virtual;

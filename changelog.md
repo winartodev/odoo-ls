@@ -11,6 +11,7 @@
 - Add completion, go to definition and references for the keys of `ir.config_parameter` (`get_param`, `set_param`, `get_/set_` bool/int/str, `config_parameter=` on fields, and XML records).
 - Add completion, go to definition and references for the keys of the Odoo context (`context.get('key')`, `ctx['key']`, `depends_context`, `with_context(...)`, dict contexts, `context=` on fields, and `context` attributes in XML).
 - Add completion, go to definition and references for the names of `decimal.precision` (`digits=` and `min_display_digits=` of `Float` fields, `precision_get`, and XML records), and the diagnostic OLS03304 (Warning) for a name that is not declared in the module or its dependencies.
+- Add completion of method overrides in the body of a model class: typing a method name (or `def ` then a name) offers the methods of the model's ancestors and inserts the signature, the `@api.model`, `@api.model_create_multi` and `@api.depends(...)` decorators and a `super()` call.
 
 ## [1.6.2] - 2026/11/04 - Fixes
 

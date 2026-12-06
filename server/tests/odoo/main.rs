@@ -15,6 +15,7 @@ mod test_hooks;
 mod test_language;
 mod test_ls;
 mod test_module_lifecycle;
+mod test_override_completion;
 mod test_references;
 mod test_semantic_tokens;
 mod test_start_server;
