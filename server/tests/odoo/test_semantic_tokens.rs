@@ -74,6 +74,8 @@ fn test_semantic_tokens_xml_and_domain() {
 
     let domains = TokenFile::load(&mut session, &module.join("models").join("sem_tokens_domain.py").sanitize());
     let views = TokenFile::load(&mut session, &module.join("views").join("sem_tokens_xml_views.xml").sanitize());
+    let audit = TokenFile::load(&mut session, &module.join("models").join("sem_tokens_audit.py").sanitize());
+    let audit_views = TokenFile::load(&mut session, &module.join("views").join("sem_tokens_xml_audit.xml").sanitize());
     // Loaded as a client would after a keystroke: the document is not valid XML
     let broken = module.join("views").join("sem_tokens_xml_broken.xml").sanitize();
 
@@ -85,6 +87,111 @@ fn test_semantic_tokens_xml_and_domain() {
     check_xml_domain_tokens(&views);
     check_xml_domain_entity_and_non_ascii_tokens(&views);
     check_invalid_xml_does_not_panic(&mut session, &broken);
+    check_domain_literal_forms_tokens(&audit);
+    check_field_keyword_and_decorator_tokens(&audit);
+    check_lambda_tokens(&audit);
+    check_names_without_resolution_stay_plain(&audit);
+    check_xml_button_tokens(&audit_views);
+    check_xml_groups_tokens(&audit_views);
+    check_xml_format_and_eval_ref_tokens(&audit_views);
+}
+
+/// A domain of a relational field written as a tuple, a concatenation, in `ui_domain=` or as a
+/// string there gets the same tokens as the list and string forms of `domain=`.
+fn check_domain_literal_forms_tokens(audit: &TokenFile) {
+    let field = odoo_type("odooField");
+    check(audit, 55, "bom_id", Some((field.clone(), &[])));
+    check(audit, 55, "parent_id", Some((field.clone(), &[])));
+    check(audit, 56, "state", Some((field.clone(), &[])));
+    check(audit, 57, "parent_id", Some((field.clone(), &[])));
+    check(audit, 58, "bom_id", Some((field.clone(), &[])));
+    check(audit, 58, "state", Some((field.clone(), &[])));
+    // Logical operators are left alone, an unknown field too
+    check(audit, 59, "bom_id", Some((field.clone(), &[])));
+    check(audit, 59, "'|'", None);
+    check(audit, 59, "no_such", None);
+    check(audit, 60, "other_id", Some((field.clone(), &[])));
+    check(audit, 60, "other_name", Some((field.clone(), &[])));
+    check(audit, 61, "state", Some((field.clone(), &[])));
+    // The domain of a One2many is about its comodel as well, a field without a comodel has none
+    check(audit, 62, "state", Some((field, &[])));
+    check(audit, 63, "state", None);
+}
+
+/// Field names given to the `fields.*` keywords and to `api.*` decorators.
+fn check_field_keyword_and_decorator_tokens(audit: &TokenFile) {
+    let field = odoo_type("odooField");
+    let method = odoo_type("odooMethod");
+    check(audit, 17, "'parent_id'", Some((field.clone(), &[])));
+    check(audit, 18, "'bom_id'", Some((field.clone(), &[])));
+    check(audit, 19, "other_id", Some((field.clone(), &[])));
+    check(audit, 19, "other_name", Some((field.clone(), &[])));
+    check(audit, 20, "'_compute_computed'", Some((method.clone(), &[])));
+    check(audit, 20, "'_inverse_computed'", Some((method.clone(), &[])));
+    check(audit, 20, "'_search_computed'", Some((method, &[])));
+    check_nth(audit, 22, "other_id", 1, Some((field.clone(), &[])));
+    check(audit, 22, "other_name", Some((field.clone(), &[])));
+    check(audit, 22, "title", Some((field.clone(), &[])));
+    check(audit, 39, "'title'", Some((field.clone(), &[])));
+    check(audit, 43, "'title'", Some((field.clone(), &[])));
+    check(audit, 43, "'sibling_id'", Some((field, &[])));
+}
+
+/// The parameter of a lambda has the type of the recordset: its attributes are properties, and
+/// the parameter keeps its `parameter` tokens.
+fn check_lambda_tokens(audit: &TokenFile) {
+    check_nth(audit, 27, "audit", 1, Some((PARAMETER, &[DECLARATION])));
+    check_nth(audit, 27, "audit", 2, Some((PARAMETER, &[])));
+    check(audit, 27, "title", Some((PROPERTY, &[])));
+    check(audit, 28, "sibling_id", Some((PROPERTY, &[])));
+    check(audit, 28, "title", Some((PROPERTY, &[])));
+    check(audit, 29, "title", Some((PROPERTY, &[])));
+}
+
+/// Names that Definition cannot follow stay with the grammar: a field name given as a plain
+/// string to `mapped`, `sorted`, `filtered`, `write`, `_rec_name`, `_order` and the delegate
+/// field of `_inherits` has no resolution, so it gets no token.
+fn check_names_without_resolution_stay_plain(audit: &TokenFile) {
+    check(audit, 10, "'title'", None);
+    check(audit, 11, "'title desc, state'", None);
+    check(audit, 12, "'delegate_id'", None);
+    check(audit, 26, "'other_id.other_name'", None);
+    check(audit, 30, "'title'", None);
+    check(audit, 31, "'title'", None);
+    check(audit, 34, "'title'", None);
+}
+
+/// `<button name>` of a view is a method of the model of the view, unless the button runs an
+/// action: then the name is an action reference.
+fn check_xml_button_tokens(views: &TokenFile) {
+    let method = odoo_type("odooMethod");
+    check_nth(views, 7, "action_audit", 1, Some((method.clone(), &[])));
+    check(views, 8, "no_such_method", None);
+    check(views, 11, "action_audit", None);
+    check(views, 12, "action_audit", Some((method, &[])));
+}
+
+/// `groups` holds an xml id on `<button>`, `<menuitem>` and `<template>`: coloured when it exists.
+fn check_xml_groups_tokens(views: &TokenFile) {
+    let xml_id = odoo_type("odooXmlId");
+    check(views, 7, "base.group_user", Some((xml_id.clone(), &[])));
+    check(views, 8, "base.no_such_group", None);
+    check(views, 22, "base.group_user", Some((xml_id.clone(), &[])));
+    check(views, 23, "base.no_such_group", None);
+    check(views, 24, "base.group_user", Some((xml_id, &[])));
+}
+
+/// The `%(xml_id)d` of a button and the `ref('xml_id')` of `eval`: coloured on the id only, and
+/// only when the record exists. A call that is not closed yet is left alone.
+fn check_xml_format_and_eval_ref_tokens(views: &TokenFile) {
+    let xml_id = odoo_type("odooXmlId");
+    check(views, 9, "sem_xml_action", Some((xml_id.clone(), &[])));
+    check(views, 10, "no_such_action", None);
+    check(views, 17, "sem_xml_partner", Some((xml_id.clone(), &[])));
+    check(views, 18, "base.main_company", Some((xml_id, &[])));
+    check(views, 18, "base.no_such", None);
+    check(views, 19, "missing", None);
+    check(views, 20, "sem_xml_partner", None);
 }
 
 /// A domain written as a string on a relational field: the first element of each term is a field

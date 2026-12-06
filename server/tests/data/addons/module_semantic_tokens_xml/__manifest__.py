@@ -7,5 +7,6 @@
     'license': 'LGPL-3',
     'data': [
         'views/sem_tokens_xml_views.xml',
+        'views/sem_tokens_xml_audit.xml',
     ],
 }

@@ -2,13 +2,13 @@
 
 use lsp_types::{Range, SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens, SemanticTokensLegend};
 use ruff_python_ast::visitor::{walk_expr, walk_parameter, walk_stmt, Visitor};
-use ruff_python_ast::{Decorator, Expr, ExprCall, ExprStringLiteral, Parameter, Stmt};
+use ruff_python_ast::{Decorator, Expr, ExprStringLiteral, Parameter, Stmt};
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::core::evaluation::{Evaluation, EvaluationSymbolPtr, ExprOrIdent};
 use crate::core::file_mgr::FileInfoKey;
 use crate::core::symbols::storage::SymbolTable;
-use crate::core::symbols::symbol_keys::{ModuleKey, SourceFileKey, SymbolKey};
+use crate::core::symbols::symbol_keys::{SourceFileKey, SymbolKey};
 use crate::features::ast_utils::{AstUtils, StringContext};
 use crate::features::features_utils::{FeaturesUtils, SegmentPick, StringResolution};
 use crate::features::owl_component_utils::template_reference_resolves;
@@ -142,7 +142,6 @@ impl SemanticTokensFeature {
                 in_manifest: uri.ends_with("__manifest__.py"),
                 file_path: uri,
                 string_ctx: None,
-                domain_strings: HashSet::default(),
             };
             let stmts = py_ast.get_stmts();
             for stmt in stmts.iter() {
@@ -284,8 +283,6 @@ struct SemanticTokenVisitor<'a, 'b, 's> {
     in_manifest: bool,
     /// Narrowest context around the visited node, so strings resolve to fields/methods.
     string_ctx: Option<StringContext<'a>>,
-    /// String literals already coloured as part of a field `domain=`, skipped by `tokenize_string`.
-    domain_strings: HashSet<TextRange>,
 }
 
 impl<'a, 'b, 's> SemanticTokenVisitor<'a, 'b, 's> {
@@ -351,58 +348,11 @@ impl<'a, 'b, 's> SemanticTokenVisitor<'a, 'b, 's> {
         }
     }
 
-    /// Colour the field names of the `domain=` of a relational field, written as a list or as a
-    /// string: the domain is about the comodel of the field. Domains given to `search` and the like
-    /// are coloured string by string, by `tokenize_string`.
-    fn tokenize_field_domain(&mut self, call: &ExprCall) {
-        let Some(keyword) = call.arguments.find_keyword("domain") else { return };
-        if !matches!(keyword.value, Expr::List(_) | Expr::StringLiteral(_)) {
-            return;
-        }
-        let scope = self.session.st().get_scope_symbol(self.file_symbol, call.range().start().to_u32(), false);
-        let from_module = self.session.st().find_module(self.file_symbol);
-        let Some(comodel) = FeaturesUtils::field_call_comodel(self.session, scope, from_module, call) else { return };
-        match &keyword.value {
-            Expr::StringLiteral(domain) => {
-                self.domain_strings.insert(domain.range);
-                let text = domain.value.to_str();
-                for span in FeaturesUtils::domain_field_spans(text) {
-                    // The spans are in the value of the string: map them back onto the file
-                    self.tokenize_domain_path(comodel, from_module, &text[span.clone()], |start, end| {
-                        AstUtils::range_in_file(domain, span.start + start, span.start + end)
-                    });
-                }
-            },
-            Expr::List(_) => {
-                for literal in FeaturesUtils::domain_field_literals(&keyword.value) {
-                    self.domain_strings.insert(literal.range);
-                    self.tokenize_domain_path(comodel, from_module, literal.value.to_str(), |start, end| {
-                        AstUtils::range_in_file(literal, start, end)
-                    });
-                }
-            },
-            _ => {}
-        }
-    }
-
-    /// One `odooField` token per segment of `path` that is a field, found by walking the models
-    /// from `base`. `to_file_range` maps a `start..end` of the path onto the file, when it can.
-    fn tokenize_domain_path(&mut self, base: SymbolKey, from_module: Option<ModuleKey>, path: &str, to_file_range: impl Fn(usize, usize) -> Option<TextRange>) {
-        for (segment, _) in FeaturesUtils::resolve_field_path(self.session, base, from_module, path) {
-            if let Some(range) = to_file_range(segment.start, segment.end) {
-                self.push_raw(range, TokType::OdooField as u32, 0);
-            }
-        }
-    }
-
     /// Tokenize a model-meaning string by what it resolves to:
     /// - model/module names as class/namespace over the whole string
     /// - field/method paths as property/method per dotted segment
     fn tokenize_string(&mut self, string_literal: &ExprStringLiteral) {
         let range = string_literal.range;
-        if self.domain_strings.contains(&range) {
-            return;
-        }
         let Some(resolved) = FeaturesUtils::resolve_string_symbols(
             self.session,
             self.file_symbol,
@@ -461,7 +411,6 @@ impl<'a, 'b, 's> Visitor<'a> for SemanticTokenVisitor<'a, 'b, 's> {
             }
             Expr::Call(call) => {
                 self.visit_expr(&call.func);
-                self.tokenize_field_domain(call);
                 // Only set the CallArgument context around the call arguments, not the call expression itself.
                 let prev = self.string_ctx.replace(StringContext::CallArgument(call));
                 self.visit_arguments(&call.arguments);

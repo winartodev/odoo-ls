@@ -1,0 +1,25 @@
+<odoo>
+    <record id="sem_audit_view" model="ir.ui.view">
+        <field name="name">sem.tokens.audit.form</field>
+        <field name="model">sem.tokens.audit</field>
+        <field name="arch" type="xml">
+            <form>
+                <button name="action_audit" type="object" string="Audit" groups="base.group_user"/>
+                <button name="no_such_method" type="object" groups="base.no_such_group"/>
+                <button name="%(sem_xml_action)d" type="action"/>
+                <button name="%(no_such_action)d" type="action"/>
+                <button name="action_audit" type="action"/>
+                <button string="Étiquette" name="action_audit" type="object"/>
+            </form>
+        </field>
+    </record>
+    <record id="sem_audit_data" model="res.partner">
+        <field name="parent_id" eval="ref('sem_xml_partner')"/>
+        <field name="company_id" eval="ref('base.main_company') or ref('base.no_such')"/>
+        <field name="name" eval="'ref(missing)'"/>
+        <field name="title" eval="ref('sem_xml_partner"/>
+    </record>
+    <menuitem id="sem_audit_menu" name="Audit" action="sem_xml_action" groups="base.group_user"/>
+    <menuitem id="sem_audit_menu_bad" name="Audit bad" groups="base.no_such_group"/>
+    <template id="sem_audit_template" groups="base.group_user"><div/></template>
+</odoo>

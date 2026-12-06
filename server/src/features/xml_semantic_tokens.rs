@@ -10,6 +10,7 @@ use roxmltree::{Attribute, Node};
 use crate::core::file_mgr::FileInfoKey;
 use crate::core::odoo::SyncOdoo;
 use crate::core::symbols::ModuleSymbol;
+use crate::core::xml_eval_context;
 use crate::core::symbols::symbol_keys::{ModuleKey, SourceFileKey, SymbolKey};
 use crate::features::features_utils::FeaturesUtils;
 use crate::features::semantic_tokens::TokType;
@@ -56,15 +57,21 @@ impl XmlSemanticTokens {
             return;
         }
         Self::visit_domain_attributes(session, ctx, node, scope);
+        Self::format_xml_id_refs(session, ctx, node);
+        Self::eval_xml_id_refs(session, ctx, node);
         match node.tag_name().name() {
             "record" => Self::visit_record(session, ctx, node, scope),
             "field" => Self::visit_field(session, ctx, node, scope),
             "menuitem" => {
-                Self::xml_id_attributes(session, ctx, node, &["action", "parent"]);
+                Self::xml_id_attributes(session, ctx, node, &["action", "parent", "groups"]);
                 Self::visit_children(session, ctx, node, scope);
             },
             "template" => {
-                Self::xml_id_attributes(session, ctx, node, &["inherit_id"]);
+                Self::xml_id_attributes(session, ctx, node, &["inherit_id", "groups"]);
+                Self::visit_children(session, ctx, node, scope);
+            },
+            "button" => {
+                Self::visit_button(session, ctx, node, scope);
                 Self::visit_children(session, ctx, node, scope);
             },
             "function" | "delete" => {
@@ -116,6 +123,56 @@ impl XmlSemanticTokens {
             child_scope.record_model = Some(target);
         }
         Self::visit_children(session, ctx, node, child_scope);
+    }
+
+    /// `<button name="method">` of a view, resolved against the model of the view. A button of
+    /// type `action` names an action, not a method. `groups` holds an xml id.
+    fn visit_button(session: &mut SessionInfo, ctx: &mut XmlTokenCtx, node: &Node, scope: XmlScope) {
+        if node.attribute("type") != Some("action")
+            && let Some(model_name) = scope.record_model.filter(|m| !m.is_empty())
+            && let Some(attr) = node.attribute_node("name")
+        {
+            let found = XmlAstUtils::resolve_member_on_model(session, model_name, attr.value(), Some(ctx.from_module), true);
+            if !found.is_empty() {
+                let is_method = found.iter().any(|symbol| matches!(symbol, SymbolKey::Function(_)));
+                Self::push_attribute(ctx, &attr, if is_method { TokType::OdooMethod } else { TokType::OdooField });
+            }
+        }
+        Self::xml_id_attributes(session, ctx, node, &["groups"]);
+    }
+
+    /// The `%(xml_id)d` references of any attribute (`<button name="%(action)d" type="action">`).
+    fn format_xml_id_refs(session: &mut SessionInfo, ctx: &mut XmlTokenCtx, node: &Node) {
+        for attr in node.attributes() {
+            let mut refs = vec![];
+            XmlAstUtils::for_each_format_xml_id_ref(&attr, ctx.text, |xml_id, range| refs.push((xml_id.to_string(), range)));
+            for (xml_id, range) in refs {
+                Self::push_xml_id_if_reachable(session, ctx, &xml_id, range);
+            }
+        }
+    }
+
+    /// The `ref('xml_id')` of the `eval` and `search` attributes of `<field>`, `<value>` and
+    /// `<function>`. A call being typed (no closing quote) is left alone.
+    fn eval_xml_id_refs(session: &mut SessionInfo, ctx: &mut XmlTokenCtx, node: &Node) {
+        if !xml_eval_context::is_eval_element(node.tag_name().name()) {
+            return;
+        }
+        for attr in node.attributes().filter(|attr| xml_eval_context::is_eval_attribute(attr.name())) {
+            let value = attr.range_value();
+            let Some(raw) = ctx.text.get(value.clone()) else { continue };
+            for eval_ref in xml_eval_context::eval_refs(raw, value.start) {
+                if eval_ref.terminated {
+                    Self::push_xml_id_if_reachable(session, ctx, &eval_ref.xml_id, eval_ref.range);
+                }
+            }
+        }
+    }
+
+    fn push_xml_id_if_reachable(session: &mut SessionInfo, ctx: &mut XmlTokenCtx, xml_id: &str, range: Range<usize>) {
+        if !xml_id.is_empty() && Self::xml_id_is_reachable(session, ctx, xml_id, range.clone()) {
+            ctx.found.push((range, TokType::OdooXmlId));
+        }
     }
 
     /// `model="..."` when it names a model visible from the file.
