@@ -16,6 +16,7 @@ mod test_env_subscript;
 mod test_eval_context;
 mod test_get_symbol;
 mod test_hooks;
+mod test_lambda_domain;
 mod test_language;
 mod test_ls;
 mod test_manifest;

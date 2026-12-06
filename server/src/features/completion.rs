@@ -735,6 +735,11 @@ fn complete_call(session: &mut SessionInfo, file: SourceFileKey, expr_call: &ruf
     let keyword = expr_call.arguments.keywords.iter().find(|arg| {
         offset > arg.range().start().to_usize() && offset <= arg.range().end().to_usize()
     })?;
+    if let Expr::StringLiteral(domain) = &keyword.value
+        && keyword.arg.as_ref().is_some_and(|kw_arg| ["domain", "ui_domain"].contains(&kw_arg.id.as_str()))
+        && let Some(response) = complete_field_domain_string(session, file, expr_call, domain, offset, scope, from_module) {
+        return Some(response);
+    }
     for callable_eval_sym_ptr in callable_eval_sym_ptrs.iter() {
         let callable_option = callable_eval_sym_ptr.upgrade_weak(session.st());
         let Some(callable_sym) = callable_option else {continue};
@@ -774,6 +779,25 @@ fn complete_call(session: &mut SessionInfo, file: SourceFileKey, expr_call: &ruf
         return complete_expr(&keyword.value, session, file, offset, is_param, &expected_type);
     }
     complete_expr(&keyword.value, session, file, offset, is_param, &[])
+}
+
+/// Completion inside the `domain=` of a relational field written as a string: the field paths
+/// of the terms are about the comodel of the field, the second element of a term is an operator.
+fn complete_field_domain_string(session: &mut SessionInfo, file: SourceFileKey, expr_call: &ruff_python_ast::ExprCall, domain: &ruff_python_ast::ExprStringLiteral, offset: usize, scope: SymbolKey, from_module: Option<ModuleKey>) -> Option<CompletionResponse> {
+    let index = AstUtils::index_in_string(domain, TextSize::new(offset as u32))?;
+    let text = domain.value.to_str();
+    let before = text.get(..index)?;
+    let (term_index, typed) = FeaturesUtils::domain_term_cursor(before)?;
+    match term_index {
+        0 => {
+            let comodel = FeaturesUtils::field_call_comodel(session, scope, from_module, expr_call)?;
+            let mut items = vec![];
+            add_nested_field_names(session, &mut items, from_module, &typed, comodel, true, &None);
+            Some(CompletionResponse::List(CompletionList { is_incomplete: false, items }))
+        },
+        1 => complete_string_literal(session, file, domain, offset, false, &[ExpectedType::DOMAIN_COMPARATOR]),
+        _ => None,
+    }
 }
 
 fn complete_string_literal(session: &mut SessionInfo, file: SourceFileKey, expr_string_literal: &ruff_python_ast::ExprStringLiteral, offset: usize, _is_param: bool, expected_type: &[ExpectedType]) -> Option<CompletionResponse> {

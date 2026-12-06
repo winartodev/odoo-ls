@@ -354,6 +354,76 @@ impl FeaturesUtils {
         }).collect()
     }
 
+    /// The `domain=` (or `ui_domain=`) of a field declaration, when it is a string.
+    pub fn field_domain_string(call_expr: &ExprCall) -> Option<&ExprStringLiteral> {
+        call_expr.arguments.keywords.iter().find_map(|keyword| match (&keyword.arg, &keyword.value) {
+            (Some(arg), Expr::StringLiteral(literal)) if matches!(arg.id.as_str(), "domain" | "ui_domain") => Some(literal),
+            _ => None,
+        })
+    }
+
+    /// The field symbols named by the paths of a domain written as a string, with the range of
+    /// each segment in the file, resolved from the model `base`. With `SegmentPick::Cursor`, only
+    /// the segment under the cursor is kept. A domain that is not valid, and paths whose text in
+    /// the file is not the one of the string (escapes, split parts), give nothing.
+    pub fn domain_string_field_symbols(session: &mut SessionInfo, base: SymbolKey, from_module: Option<ModuleKey>, domain: &ExprStringLiteral, pick: SegmentPick) -> Vec<(SymbolKey, TextRange)> {
+        let text = domain.value.to_str();
+        let mut results = vec![];
+        for span in FeaturesUtils::domain_field_spans(text) {
+            for (segment, symbols) in FeaturesUtils::resolve_field_path(session, base, from_module, &text[span.clone()]) {
+                let Some(range) = AstUtils::range_in_file(domain, span.start + segment.start, span.start + segment.end) else {
+                    continue;
+                };
+                if let SegmentPick::Cursor(offset) = pick
+                    && !range.contains_inclusive(TextSize::new(offset as u32)) {
+                    continue;
+                }
+                results.extend(symbols.into_iter().map(|symbol| (symbol, range)));
+            }
+        }
+        results
+    }
+
+    /// Where the end of `before` (the text of a domain up to the cursor) stands when it is in a
+    /// quoted string that is an element of a term (`('field', 'operator', value)`) of the domain:
+    /// the index of the element in the term and the text of the string typed so far. The text is
+    /// scanned as is, so a domain that is not complete yet still works.
+    pub fn domain_term_cursor(before: &str) -> Option<(usize, String)> {
+        let mut containers: Vec<(char, usize)> = vec![];
+        let mut quote: Option<(char, String)> = None;
+        for c in before.chars() {
+            if let Some((quote_char, typed)) = quote.as_mut() {
+                if c == '\\' {
+                    return None;
+                }
+                if c == *quote_char {
+                    quote = None;
+                } else {
+                    typed.push(c);
+                }
+                continue;
+            }
+            match c {
+                '\'' | '"' => quote = Some((c, String::new())),
+                '(' | '[' | '{' => containers.push((c, 0)),
+                ')' | ']' | '}' => {
+                    containers.pop();
+                },
+                ',' => {
+                    if let Some(container) = containers.last_mut() {
+                        container.1 += 1;
+                    }
+                },
+                _ => {},
+            }
+        }
+        let (_, typed) = quote?;
+        match containers.as_slice() {
+            [('[', _), ('(' | '[', index)] => Some((*index, typed)),
+            _ => None,
+        }
+    }
+
     fn find_domain_param_symbols(
         session: &mut SessionInfo,
         callable: &EvaluationSymbolWeak,
@@ -504,6 +574,17 @@ impl FeaturesUtils {
         keyword: &Keyword,
         pick: SegmentPick,
     ) -> Vec<(SymbolKey, TextRange)> {
+        // The domain of a relational field written as a string: its field paths are about the comodel
+        if let Expr::StringLiteral(domain) = &keyword.value
+            && keyword.arg.as_ref().is_some_and(|kw_arg| ["domain", "ui_domain"].contains(&kw_arg.id.as_str())) {
+            if domain.range != string.range {
+                return vec![];
+            }
+            let Some(comodel) = FeaturesUtils::field_call_comodel(session, scope, from_module, call_expr) else {
+                return vec![];
+            };
+            return FeaturesUtils::domain_string_field_symbols(session, comodel, from_module, domain, pick);
+        }
         // We only process the `related` and `depends` keyword arguments
         if keyword.arg.as_ref().filter(|kw_arg| ["related", "depends"].contains(&kw_arg.id.as_str())).is_none(){
             return vec![];

@@ -28,7 +28,7 @@ use super::import_resolver::ImportResult;
 use super::python_arch_eval_hooks::PythonArchEvalHooks;
 use super::python_odoo_builder::PythonOdooBuilder;
 use super::python_utils::{Assign, AssignTargetType};
-use super::symbols::function_symbol::FunctionSymbol;
+use super::symbols::function_symbol::{ArgumentType, FunctionSymbol};
 
 #[derive(Debug, Clone)]
 pub struct PythonArchEval {
@@ -281,6 +281,7 @@ impl PythonArchEval {
             },
             Expr::Call(expr_call) => {
                 self.visit_expr(session, &expr_call.func);
+                self.type_lambda_parameters(session, expr_call);
                 expr_call.arguments.args.iter().for_each(|arg_expr| self.visit_expr(session, arg_expr));
                 expr_call.arguments.keywords.iter().for_each(|keyword| self.visit_expr(session, &keyword.value));
             },
@@ -452,6 +453,103 @@ impl PythonArchEval {
                     }
                 }
             }
+        }
+    }
+
+    /// True if the annotation of a parameter accepts a callable whose only argument is `Self`,
+    /// like `Callable[[Self], bool]` or `str | Callable[[Self], Any] | None`.
+    fn is_self_callable_annotation(annotation: &Expr) -> bool {
+        match annotation {
+            Expr::BinOp(bin_op) if bin_op.op == ruff_python_ast::Operator::BitOr => {
+                PythonArchEval::is_self_callable_annotation(&bin_op.left) || PythonArchEval::is_self_callable_annotation(&bin_op.right)
+            },
+            Expr::Subscript(subscript) => {
+                let is_callable = match &*subscript.value {
+                    Expr::Name(name) => name.id.as_str() == "Callable",
+                    Expr::Attribute(attr) => attr.attr.id.as_str() == "Callable",
+                    _ => false,
+                };
+                is_callable && match &*subscript.slice {
+                    Expr::Tuple(tuple) => match tuple.elts.first() {
+                        Some(Expr::List(params)) => matches!(params.elts.as_slice(), [Expr::Name(name)] if name.id.as_str() == "Self"),
+                        _ => false,
+                    },
+                    _ => false,
+                }
+            },
+            _ => false,
+        }
+    }
+
+    /// For `recordset.method(lambda x: ...)`: when the parameter receiving the lambda is annotated
+    /// `Callable[[Self], ...]`, the parameter of the lambda is an instance of the type of `recordset`.
+    fn type_lambda_parameters(&mut self, session: &mut SessionInfo, expr_call: &ruff_python_ast::ExprCall) {
+        let arguments = &expr_call.arguments;
+        if !arguments.args.iter().chain(arguments.keywords.iter().map(|k| &k.value)).any(|e| e.is_lambda_expr()) {
+            return;
+        }
+        let Expr::Attribute(attribute) = &*expr_call.func else { return };
+        let scope = *self.sym_stack.last().unwrap();
+        let mut deps = vec![vec![], vec![]];
+        if !self.file_mode {
+            deps.push(vec![]);
+        }
+        // the method called
+        let (func_evals, _) = Evaluation::eval_from_ast(session, &expr_call.func, scope, &expr_call.range().start(), false, &mut deps);
+        let mut diagnostics = vec![];
+        let mut function_key = None;
+        'evals: for func_eval in func_evals.iter() {
+            let ptr = func_eval.symbol.get_symbol(session, None, &mut diagnostics, None);
+            for followed in SymbolTable::follow_ref(&ptr, session, None, true, false, None, None) {
+                if let EvaluationSymbolPtr::WEAK(weak) = followed
+                    && let Some(SymbolKey::Function(f)) = weak.weak.upgrade(session.st()) {
+                    function_key = Some(f);
+                    break 'evals;
+                }
+            }
+        }
+        let Some(function_key) = function_key else { return };
+        // lambdas given to a parameter that receives a callable on `Self`
+        let mut lambdas = vec![];
+        {
+            let function = &session.st()[function_key];
+            let skip_self = usize::from(!function.is_static);
+            for (index, arg_expr) in arguments.args.iter().enumerate() {
+                let Expr::Lambda(lambda) = arg_expr else { continue };
+                let Some(func_arg) = function.args.get(index + skip_self) else { continue };
+                if matches!(func_arg.arg_type, ArgumentType::ARG | ArgumentType::POS_ONLY)
+                    && func_arg.annotation.as_deref().is_some_and(PythonArchEval::is_self_callable_annotation) {
+                    lambdas.push(lambda);
+                }
+            }
+            for keyword in arguments.keywords.iter() {
+                let (Some(arg_name), Expr::Lambda(lambda)) = (keyword.arg.as_ref(), &keyword.value) else { continue };
+                let func_arg = function.args.iter().find(|func_arg| {
+                    matches!(func_arg.arg_type, ArgumentType::ARG | ArgumentType::KWORD_ONLY)
+                        && func_arg.symbol.upgrade(session.st()).is_some_and(|v| session.st()[v].name == arg_name.id.as_str())
+                });
+                if func_arg.is_some_and(|a| a.annotation.as_deref().is_some_and(PythonArchEval::is_self_callable_annotation)) {
+                    lambdas.push(lambda);
+                }
+            }
+        }
+        if lambdas.is_empty() {
+            return;
+        }
+        let (receiver_evals, _) = Evaluation::eval_from_ast(session, &attribute.value, scope, &expr_call.range().start(), false, &mut deps);
+        session.st_mut().insert_dependencies(self.file, &deps, self.current_step);
+        if receiver_evals.is_empty() {
+            return;
+        }
+        for lambda in lambdas {
+            let Some(lambda_sym) = session.st().get_positioned_symbol(scope, LAMBDA_NAME, &lambda.range) else { continue };
+            let SymbolKey::Function(lambda_key) = lambda_sym else { continue };
+            let Some(first_arg) = session.st()[lambda_key].args.first() else { continue };
+            if !matches!(first_arg.arg_type, ArgumentType::ARG | ArgumentType::POS_ONLY) {
+                continue;
+            }
+            let Some(param) = first_arg.symbol.upgrade(session.st()) else { continue };
+            session.st_mut()[param].evaluations = receiver_evals.clone();
         }
     }
 

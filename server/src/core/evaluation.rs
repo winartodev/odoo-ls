@@ -8,6 +8,7 @@ use crate::core::symbols::storage::xml::xml_field_symbol::XmlFieldName;
 use crate::core::symbols::symbol_keys::{FunctionKey, KeyValidator, ModuleKey, SourceFileKey, SymbolKey, Wk};
 use crate::core::symbols::storage::SymbolTable;
 use crate::core::symbols::FunctionSymbol;
+use crate::features::features_utils::{FeaturesUtils, SegmentPick};
 use crate::features::references::ReferenceTarget;
 use crate::threads::SessionInfo;
 use crate::{constants::*, Sy};
@@ -809,6 +810,9 @@ impl Evaluation {
                         let (_, diags) = Evaluation::eval_from_ast(session, param, parent, max_infer, false, required_dependencies);
                         diagnostics.extend(diags);
                     }
+                }
+                if session.sync_odoo.evaluation_search.is_some() {
+                    Evaluation::search_reference_in_field_domain(session, expr, parent);
                 }
                 let (base_evals, diags) = Evaluation::eval_from_ast(session, &expr.func, parent, max_infer, false, required_dependencies);
                 if is_in_validation {
@@ -2046,6 +2050,26 @@ impl Evaluation {
                 diagnostics.extend(Evaluation::validate_domain(session, on_object, from_module, arg));
             }
         diagnostics
+    }
+
+    /// A field used in the domain, written as a string, of a relational field declaration
+    fn search_reference_in_field_domain(session: &mut SessionInfo, expr_call: &ExprCall, parent: SymbolKey) {
+        let Some(domain) = FeaturesUtils::field_domain_string(expr_call) else { return };
+        // The search is paused: the resolution of the field must not record hits by itself
+        let Some(search) = session.sync_odoo.evaluation_search.take() else { return };
+        if let ReferenceTarget::Symbols(searched) = &search {
+            let from_module = session.st().find_module(parent);
+            if let Some(comodel) = FeaturesUtils::field_call_comodel(session, parent, from_module, expr_call) {
+                let hits = FeaturesUtils::domain_string_field_symbols(session, comodel, from_module, domain, SegmentPick::All);
+                session.sync_odoo.evaluation_search = Some(search.clone());
+                for (symbol, range) in hits {
+                    if searched.contains(&symbol) {
+                        record_evaluation_hit(session, parent, range);
+                    }
+                }
+            }
+        }
+        session.sync_odoo.evaluation_search = Some(search);
     }
 
     fn search_reference_in_arg(session: &mut SessionInfo, expr_call: &ExprCall, parent: SymbolKey) {
