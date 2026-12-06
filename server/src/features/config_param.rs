@@ -2,7 +2,7 @@
 //! See `core/config_param_index.rs` for the index these features read.
 
 use lsp_types::Location;
-use ruff_python_ast::{Expr, ExprCall};
+use ruff_python_ast::{Expr, ExprCall, ExprStringLiteral, StringFlags};
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::constants::SymType;
@@ -126,6 +126,20 @@ impl ConfigParamFeature {
             .filter(|entry| entry.key == cursor.key)
             .map(|entry| Self::entry_location(session, entry))
             .collect())
+    }
+
+    /// Text of the string literal between its opening quote and `offset`: what the user typed so far.
+    /// The whole value when `offset` is not inside the literal.
+    pub fn typed_prefix(literal: &ExprStringLiteral, offset: usize) -> String {
+        let Some(part) = literal.value.iter().find(|part| part.range.start().to_usize() <= offset && offset <= part.range.end().to_usize()) else {
+            return literal.value.to_str().to_string();
+        };
+        let content_start = part.range.start().to_usize() + part.flags.prefix().text_len().to_usize() + part.flags.quote_len().to_usize();
+        let mut end = offset.saturating_sub(content_start).min(part.value.len());
+        while !part.value.is_char_boundary(end) {
+            end -= 1;
+        }
+        part.value[..end].to_string()
     }
 
     /// Distinct keys visible from `file` for a completion, with the module they come from (none when several)

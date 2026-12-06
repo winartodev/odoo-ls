@@ -736,7 +736,7 @@ fn complete_call(session: &mut SessionInfo, file: SourceFileKey, expr_call: &ruf
     complete_expr(&keyword.value, session, file, offset, is_param, &[])
 }
 
-fn complete_string_literal(session: &mut SessionInfo, file: SourceFileKey, expr_string_literal: &ruff_python_ast::ExprStringLiteral, _offset: usize, _is_param: bool, expected_type: &[ExpectedType]) -> Option<CompletionResponse> {
+fn complete_string_literal(session: &mut SessionInfo, file: SourceFileKey, expr_string_literal: &ruff_python_ast::ExprStringLiteral, offset: usize, _is_param: bool, expected_type: &[ExpectedType]) -> Option<CompletionResponse> {
     let mut items = vec![];
     let current_module = session.st().find_module(file);
     for expected_type in expected_type.iter() {
@@ -880,12 +880,12 @@ fn complete_string_literal(session: &mut SessionInfo, file: SourceFileKey, expr_
             ExpectedType::CLASS(_) => {},
             ExpectedType::INHERITS => {},
             ExpectedType::CONFIG_PARAM => {
-                let prefix = expr_string_literal.value.to_str();
+                let prefix = ConfigParamFeature::typed_prefix(expr_string_literal, offset);
                 let prefix_head = match prefix.rfind('.') {
                     Some(index) => &prefix[..=index],
                     None => "",
                 };
-                for (key, module) in ConfigParamFeature::completion_keys(session, file, prefix, expr_string_literal.range()) {
+                for (key, module) in ConfigParamFeature::completion_keys(session, file, &prefix, expr_string_literal.range()) {
                     items.push(CompletionItem {
                         insert_text: key.strip_prefix(prefix_head).map(|s| s.to_string()),
                         label: key,

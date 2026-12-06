@@ -91,6 +91,18 @@ fn test_config_param() {
     // The own key of a dependent module does not leak into its dependency
     assert!(!labels.iter().any(|l| l == "cp.dep_key"), "dependent module keys must not be offered, got {:?}", labels);
 
+    // Cursor right after the opening quote of an already filled key: the prefix is what is before the cursor
+    let (line, col) = position(&user, "alpha = icp.get_param('cp.alpha')", "'cp.alpha'", 1);
+    let labels_at_start = complete_labels(&mut session, &user, line, col);
+    for expected in ["cp.alpha", "cp.beta", "cp.gamma"] {
+        assert!(labels_at_start.iter().any(|l| l == expected), "{} should be offered with the cursor at the start of a filled key, got {:?}", expected, labels_at_start);
+    }
+    // Cursor in the middle of a filled key: only the keys that start with the text before the cursor
+    let (line, col) = position(&user, "alpha = icp.get_param('cp.alpha')", "'cp.alpha'", 4);
+    let labels_in_middle = complete_labels(&mut session, &user, line, col);
+    assert!(labels_in_middle.iter().any(|l| l == "cp.beta"), "got {:?}", labels_in_middle);
+    assert!(!labels_in_middle.iter().any(|l| l == "cp.outside"), "got {:?}", labels_in_middle);
+
     // AC3: keys of a module outside of the dependencies are not offered
     assert!(!labels.iter().any(|l| l == "cp.outside"), "cp.outside must not be offered, got {:?}", labels);
     assert!(!dep_labels.iter().any(|l| l == "cp.outside"), "cp.outside must not be offered, got {:?}", dep_labels);

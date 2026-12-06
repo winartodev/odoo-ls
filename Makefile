@@ -51,12 +51,15 @@ ext-build:
 
 # Same layout as noxfile.py: binary, typeshed, stubs and changelog sit in the extension root while vsce runs.
 ext-package: build
+	@echo "[2/4] Copying server, typeshed, stubs and changelog into $(EXT_DIR)"
 	cp server/target/release/$(BIN) $(EXT_DIR)/$(BIN)
 	rsync -a --delete server/typeshed/ $(EXT_DIR)/typeshed/
 	rsync -a --delete server/additional_stubs/ $(EXT_DIR)/additional_stubs/
 	cp changelog.md $(EXT_DIR)/changelog.md
+	@echo "[3/4] Packaging .vsix for $(EXT_TARGET) (vsce is silent for a while, ~5400 typeshed files)"
 	cd $(EXT_DIR) && npx --yes @vscode/vsce package --target $(EXT_TARGET); \
 		status=$$?; \
+		echo "[4/4] Cleaning up temporary files (vsce exit status: $$status)"; \
 		rm -rf $(BIN) typeshed additional_stubs changelog.md; \
 		exit $$status
 
