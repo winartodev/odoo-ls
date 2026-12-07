@@ -38,6 +38,7 @@ impl XmlAstReferenceVisitor {
         if node.is_element() {
             XmlAstReferenceVisitor::scan_format_xml_id_refs(session.st(), node, from_module, target, results);
             XmlAstReferenceVisitor::scan_eval_refs(session.st(), node, from_module, target, results);
+            XmlAstReferenceVisitor::scan_domain_refs(session, node, from_module, scope, target, results);
             match node.tag_name().name()  {
                 "record" => {
                     XmlAstReferenceVisitor::visit_record(session, node, from_module, scope, results, target);
@@ -178,6 +179,20 @@ impl XmlAstReferenceVisitor {
                     }
         if field == "context" {
             //TODO
+        }
+    }
+
+    /// The fields named by the domain of a `<filter>` or `<field>`.
+    fn scan_domain_refs(session: &mut SessionInfo, node: &Node, from_module: Option<ModuleKey>, scope: XmlScope, target: &ReferenceTarget, results: &mut Vec<Range<usize>>) {
+        let ReferenceTarget::Symbols(targets) = target else { return };
+        let Some(record_model) = scope.record_model.filter(|m| !m.is_empty()) else { return };
+        for (attr, on_comodel) in XmlAstUtils::domain_attributes(node) {
+            let Some(base) = XmlAstUtils::domain_base(session, record_model, node, on_comodel, from_module) else { continue };
+            for (range, symbols) in XmlAstUtils::domain_segments(session, node.document().input_text(), &attr, base, from_module) {
+                if symbols.iter().any(|symbol| targets.contains(symbol)) {
+                    results.push(range);
+                }
+            }
         }
     }
 

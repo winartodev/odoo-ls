@@ -279,7 +279,11 @@ fn check_xml_domain_tokens(views: &TokenFile) {
     check_nth(views, 15, "other_name", 2, None);
     // `state` is a Char: no comodel, so no domain to colour
     check_nth(views, 19, "state", 2, None);
-    check(views, 29, "state", Some((field, &[])));
+    check(views, 29, "state", Some((field.clone(), &[])));
+    // The domain of a `<filter>` and the `filter_domain` of a `<field>` are about the model of the view
+    check(views, 50, "state", Some((field.clone(), &[])));
+    check(views, 50, "other_name", Some((field.clone(), &[])));
+    check(views, 51, "parent_id", Some((field, &[])));
 }
 
 /// A domain whose quotes are written as entities, on a line with non-ASCII characters before it:

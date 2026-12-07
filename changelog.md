@@ -4,6 +4,8 @@
 
 ### Server
 
+- Add completion, go to definition, hover and references for the fields written in the `domain` of a `<filter>` and in the `domain` / `filter_domain` of a `<field>` in a view arch: field paths (`partner_id.name`) resolve from the model of the view (the comodel for the `domain` of a field), the operator of a term is completed, and so are the values of a Selection field (`('state', '=', '...')`, also in the list of `in`).
+- Indexing no longer validates workspace files that are not opened: diagnostics of the validation step (the bulk of the problems) are produced when a file is opened or edited, which shortens indexing. Syntax and build-time diagnostics are unchanged. The CLI still validates everything.
 - The `addons_path` of an `odoo.conf` placed next to an `odools.toml` is now read automatically (re-read when the file changes) and merged into `addons_paths`. `odools.toml` only needs overrides. Missing paths are reported in the config diagnostics.
 - `<odoo_path>/odoo/addons` is added to `addons_paths` automatically once `odoo_path` is known.
 - Starting without any workspace folder now shows an explicit error asking to open a folder with `odools.toml` and `odoo.conf`.

@@ -3,7 +3,7 @@ use std::{path::Path, sync::atomic::Ordering};
 use lsp_types::MessageType;
 use tracing::{error, info, trace};
 
-use crate::{S, constants::{BuildStatus, BuildSteps, DEBUG_REBUILD_NOW, DEBUG_STEPS, DEBUG_THREADS, MAX_WATCHED_FILES_UPDATES_BEFORE_RESTART}, core::{csv_validation::CsvValidator, entry_point::EntryPointKey, import_resolver::ImportCache, js_validator::JsValidator, odoo::{InitState, OdooNotification}, python_arch_builder::PythonArchBuilder, python_arch_eval::PythonArchEval, python_validator::PythonValidator, symbols::{SymbolTable, symbol_keys::{BuildableSymbolKey, SymbolKey}, symbol_table_impl::CreateError}, xml_validation::XmlValidator}, fifo_ptr_weak_hash_set::FifoWeakHashSet, progress_reporter::ProgressReporterRemaining, threads::SessionInfo, tree::Tree, utils::HashSet};
+use crate::{S, constants::{BuildStatus, BuildSteps, DEBUG_REBUILD_NOW, DEBUG_STEPS, DEBUG_THREADS, MAX_WATCHED_FILES_UPDATES_BEFORE_RESTART}, core::{csv_validation::CsvValidator, entry_point::EntryPointKey, import_resolver::ImportCache, js_validator::JsValidator, odoo::{InitState, OdooNotification}, python_arch_builder::PythonArchBuilder, python_arch_eval::PythonArchEval, python_validator::PythonValidator, symbols::{SymbolTable, symbol_keys::{BuildableSymbolKey, SourceFileKey, SymbolKey}, symbol_table_impl::CreateError}, xml_validation::XmlValidator}, fifo_ptr_weak_hash_set::FifoWeakHashSet, progress_reporter::ProgressReporterRemaining, threads::SessionInfo, tree::Tree, utils::{HashSet, PathSanitizer}};
 
 #[derive(Debug)]
 pub struct BuildScheduler {
@@ -51,10 +51,44 @@ impl BuildScheduler {
             }
         }
         if validation && let Some(symbol) = bs!(session).rebuild_validation.pop_front_valid(&session.sync_odoo.symbol_table) {
-            Self::validate(session, symbol.into(), entry);
+            if !Self::skip_validation(session, symbol) {
+                Self::validate(session, symbol.into(), entry);
+            }
             return true;
         }
         false
+    }
+
+    /// With `validate_opened_only`, validation of a workspace file that is not opened is skipped: its status stays PENDING
+    /// and it is queued again by [`Self::queue_validation_of_opened_file`] when the file is opened.
+    /// External files are still validated, as validation is what drops their file info.
+    fn skip_validation(session: &mut SessionInfo, symbol: BuildableSymbolKey) -> bool {
+        if !session.sync_odoo.validate_opened_only {
+            return false;
+        }
+        let Some(file) = session.st().get_file(symbol.into()) else {
+            return false;
+        };
+        if !session.st().in_workspace(file.into()) {
+            return false;
+        }
+        let mut paths = vec![session.st().file_path(file).to_string()];
+        if let SourceFileKey::Module(m) = file {
+            paths.push(Path::new(&session.st()[m].path).join("__manifest__.py").sanitize());
+        }
+        !paths.iter().any(|path| session.file_mgr().get_file_info(path).is_some_and(|fi| session.file_mgr()[fi].opened))
+    }
+
+    /// Queue the validation skipped by `validate_opened_only` for a file that has just been opened.
+    /// Returns true if something has been queued.
+    pub fn queue_validation_of_opened_file(session: &mut SessionInfo, file: SourceFileKey) -> bool {
+        let symbol = BuildableSymbolKey::from(file);
+        if session.st().get_current_build_step(symbol) != BuildSteps::VALIDATION
+            || session.st().build_status(symbol, BuildSteps::VALIDATION) != BuildStatus::PENDING {
+            return false;
+        }
+        bs!(session).rebuild_validation.insert(symbol);
+        true
     }
 
     /**
@@ -250,6 +284,9 @@ impl BuildScheduler {
             if let Some(sym_key) = sym {
                 if DEBUG_STEPS {
                     trace!("PROCESSING FROM VALIDATION - {}", session.st().debug_path(sym_key.into()));
+                }
+                if Self::skip_validation(session, sym_key) {
+                    continue;
                 }
                 let (_, entry) = session.st().get_tree_and_entry(sym_key.into());
                 Self::validate(session, sym_key.into(), entry);

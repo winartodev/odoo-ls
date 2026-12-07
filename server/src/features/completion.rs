@@ -806,6 +806,37 @@ fn complete_field_domain(session: &mut SessionInfo, file: SourceFileKey, expr_ca
     }
 }
 
+/// The operators a term of a domain accepts as its second element.
+pub(crate) fn domain_comparator_items(session: &SessionInfo) -> Vec<CompletionItem> {
+    let mut items = vec![];
+    const BASE_OPERATORS: &[(&str, &str)] = &[("=", "a"), ("!=", "b"), (">", "c"), (">=", "d"),
+        ("<", "e"), ("<=", "f"), ("=?", "g"),  ("like", "h"), ("=like", "i"), ("not like", "j"),
+        ("ilike", "k"), ("=ilike", "l"),  ("not ilike", "m"),  ("in", "n"),  ("not in", "o"),
+        ("child_of", "p"), ("parent_of", "q"), ("any", "r"), ("not any", "s")];
+    const VERSIONED_OPERATORS: &[((u32, u32), &str, &str)] = &[
+        ((18, 2), "not =like", "i1"),
+        ((18, 2), "not =ilike", "l1"),
+        ((19, 3), "access", "t"),
+    ];
+    let extra =
+        VERSIONED_OPERATORS
+            .iter()
+            .filter_map(|&(version, operator, sort_text)| {
+                (session.sync_odoo.version >= version).then_some((operator, sort_text))
+            });
+    for (operator, sort_text) in BASE_OPERATORS.iter().copied().chain(extra) {
+        items.push(CompletionItem {
+            label: operator.to_string(),
+            insert_text: None,
+            kind: Some(lsp_types::CompletionItemKind::CLASS),
+            label_details: None,
+            sort_text: Some(sort_text.to_string()),
+            ..Default::default()
+        });
+    }
+    items
+}
+
 fn complete_string_literal(session: &mut SessionInfo, file: SourceFileKey, expr_string_literal: &ruff_python_ast::ExprStringLiteral, offset: usize, _is_param: bool, expected_type: &[ExpectedType]) -> Option<CompletionResponse> {
     let mut items = vec![];
     let current_module = session.st().find_module(file);
@@ -876,31 +907,7 @@ fn complete_string_literal(session: &mut SessionInfo, file: SourceFileKey, expr_
             },
             ExpectedType::DOMAIN_LIST(_) => {},
             ExpectedType::DOMAIN_COMPARATOR => {
-                const BASE_OPERATORS: &[(&str, &str)] = &[("=", "a"), ("!=", "b"), (">", "c"), (">=", "d"),
-                    ("<", "e"), ("<=", "f"), ("=?", "g"),  ("like", "h"), ("=like", "i"), ("not like", "j"),
-                    ("ilike", "k"), ("=ilike", "l"),  ("not ilike", "m"),  ("in", "n"),  ("not in", "o"),
-                    ("child_of", "p"), ("parent_of", "q"), ("any", "r"), ("not any", "s")];
-                const VERSIONED_OPERATORS: &[((u32, u32), &str, &str)] = &[
-                    ((18, 2), "not =like", "i1"),
-                    ((18, 2), "not =ilike", "l1"),
-                    ((19, 3), "access", "t"),
-                ];
-                let extra =
-                    VERSIONED_OPERATORS
-                        .iter()
-                        .filter_map(|&(version, operator, sort_text)| {
-                            (session.sync_odoo.version >= version).then_some((operator, sort_text))
-                        });
-                for (operator, sort_text) in BASE_OPERATORS.iter().copied().chain(extra) {
-                    items.push(CompletionItem {
-                        label: operator.to_string(),
-                        insert_text: None,
-                        kind: Some(lsp_types::CompletionItemKind::CLASS),
-                        label_details: None,
-                        sort_text: Some(sort_text.to_string()),
-                        ..Default::default()
-                    });
-                }
+                items.extend(domain_comparator_items(session));
             },
             ExpectedType::DOMAIN_ACCESS_VALUE => {
                 for access_value in ACCESS_OPERATOR_OPTIONS {

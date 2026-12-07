@@ -107,6 +107,7 @@ fn test_xml_data_completion() {
     check_attribute_filters(&mut probe, &mut session);
     check_field_names(&mut probe, &mut session);
     check_arch_field_names(&mut probe, &mut session);
+    check_arch_domain_fields(&mut probe, &mut session);
     check_model_names(&mut probe, &mut session);
     check_selection_values(&mut probe, &mut session);
     check_unfiltered_and_limited(&mut probe, &mut session);
@@ -240,6 +241,54 @@ fn check_arch_field_names(probe: &mut Probe, session: &mut SessionInfo) {
     let items = probe.items(session, &view_record(
         "<field name=\"model\">xc.item</field>\n<field name=\"arch\" type=\"xml\">\n<field name=\"name\" position=\"after\">\n<field name=\"|\"/>\n</field>\n</field>"));
     assert!(has(&items, "state") && !has(&items, "qty"), "got {:?}", labels(&items));
+}
+
+/// The domain of a `<filter>` or a `<field>` in an arch: field paths of the view model (the
+/// comodel for the `domain` of a field), then operators.
+fn check_arch_domain_fields(probe: &mut Probe, session: &mut SessionInfo) {
+    let arch = |body: &str| view_record(&format!(
+        "<field name=\"model\">xc.item</field>\n<field name=\"arch\" type=\"xml\">\n<search>\n{body}\n</search>\n</field>"));
+
+    let items = probe.items(session, &arch("<filter name=\"f\" domain=\"[('|')]\"/>"));
+    assert!(has(&items, "name") && has(&items, "line_ids") && has(&items, "xc_extra"), "got {:?}", labels(&items));
+    assert!(!has(&items, "qty"));
+
+    // The typed part filters, and the word under the caret is replaced
+    let items = probe.items(session, &arch("<filter name=\"f\" domain=\"[('line|', '=', 1)]\"/>"));
+    assert_eq!(labels(&items), vec!["line_ids"]);
+
+    // A dotted path follows the comodel
+    let items = probe.items(session, &arch("<filter name=\"f\" domain=\"[('line_ids.|', '=', 1)]\"/>"));
+    assert!(has(&items, "qty") && has(&items, "item_id") && !has(&items, "name"), "got {:?}", labels(&items));
+
+    // Second term, with `<` written as an entity
+    let items = probe.items(session, &arch("<filter name=\"f\" domain=\"[('name', '|')]\"/>"));
+    assert!(has(&items, "=") && has(&items, "ilike") && has(&items, "<="), "got {:?}", labels(&items));
+    let items = probe.items(session, &arch("<filter name=\"f\" domain=\"[('name', '&lt;|')]\"/>"));
+    assert_eq!(labels(&items), vec!["<", "<="]);
+    assert!(items.iter().all(|item| matches!(&item.text_edit, Some(CompletionTextEdit::Edit(edit)) if edit.range.end.character - edit.range.start.character == 4)));
+
+    // The value of a term is completed for a Selection field, also behind a dotted path
+    let items = probe.items(session, &arch("<filter name=\"f\" domain=\"[('state', '=', '|')]\"/>"));
+    assert!(has(&items, "draft") && has(&items, "done") && has(&items, "cancel"), "got {:?}", labels(&items));
+    let items = probe.items(session, &arch("<filter name=\"f\" domain=\"[('name', '=', 'x'), ('state', 'in', ['d|'])]\"/>"));
+    assert!(has(&items, "draft") && !has(&items, "cancel"), "got {:?}", labels(&items));
+    let items = probe.items(session, &arch("<filter name=\"f\" domain=\"[('line_ids.item_id.state', '=', '|')]\"/>"));
+    assert!(has(&items, "draft"), "got {:?}", labels(&items));
+    // A Selection declared with `related=` has the values of the field it copies
+    let items = probe.items(session, &arch("<filter name=\"f\" domain=\"[('line_ids.item_state', '=', '|')]\"/>"));
+    assert!(has(&items, "draft") && has(&items, "done") && has(&items, "cancel"), "got {:?}", labels(&items));
+    // Not a Selection field, or not a string
+    assert!(probe.at(session, &arch("<filter name=\"f\" domain=\"[('name', '=', '|')]\"/>")).is_none_or(|items| items.is_empty()));
+    assert!(probe.at(session, &arch("<filter name=\"f\" domain=\"[('state', '=', |)]\"/>")).is_none());
+
+    // `filter_domain` of a search field: the model of the view
+    let items = probe.items(session, &arch("<field name=\"name\" filter_domain=\"[('|')]\"/>"));
+    assert!(has(&items, "xc_extra") && !has(&items, "qty"), "got {:?}", labels(&items));
+
+    // `domain` of a field: its comodel
+    let items = probe.items(session, &arch("<field name=\"line_ids\" domain=\"[('|')]\"/>"));
+    assert!(has(&items, "qty") && !has(&items, "xc_extra"), "got {:?}", labels(&items));
 }
 
 /// Model names: attributes and the text of `model` fields.

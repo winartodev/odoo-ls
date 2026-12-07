@@ -42,4 +42,14 @@
     </template>
     <template id="sem_xml_template_ext" inherit_id="sem_xml_template"/>
     <template id="sem_xml_template_bad" inherit_id="sem_xml_template_missing"/>
+    <record id="sem_xml_search" model="ir.ui.view">
+        <field name="name">sem.tokens.domain.search</field>
+        <field name="model">sem.tokens.domain</field>
+        <field name="arch" type="xml">
+            <search>
+                <filter name="draft" domain="[('state', '=', 'draft'), ('other_id.other_name', '=', 1)]"/>
+                <field name="bom_id" filter_domain="[('parent_id', '=', self)]"/>
+            </search>
+        </field>
+    </record>
 </odoo>

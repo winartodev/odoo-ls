@@ -84,6 +84,7 @@ impl Server {
      */
     fn init(conn: Connection, _io_threads: IoThreads) -> Self {
         let sync_odoo = Arc::new(Mutex::new(SyncOdoo::new()));
+        sync_odoo.lock().unwrap().validate_opened_only = true;
         let interrupt_rebuild_boolean = sync_odoo.lock().unwrap().interrupt_rebuild.clone();
         let terminate_rebuild_boolean = sync_odoo.lock().unwrap().terminate_rebuild.clone();
         let running_request_ids = sync_odoo.lock().unwrap().running_request_ids.clone();

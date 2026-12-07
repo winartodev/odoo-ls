@@ -85,6 +85,12 @@ enum Want {
     Id { filter: IdFilter, qualified_only: bool, exclude: Option<String> },
     Model,
     Field { model: String },
+    /// Field of the model reached from `model` by following the fields of `chain`, in a domain
+    DomainField { model: String, chain: Vec<String> },
+    /// Second element of a term of a domain
+    Operator,
+    /// Third element of a term of a domain whose field, reached from `model` by following `chain`, is `field`: the values of a Selection
+    DomainValue { model: String, chain: Vec<String>, field: String },
     Selection { model: String, field: String },
     /// Names of the evaluation context of a Python expression, as `(name, type)`
     Variables(Vec<(String, String)>),
@@ -137,6 +143,9 @@ impl XmlCompletionFeature {
                 id_items(session, current, filter, *qualified_only, exclude.as_deref(), &request.prefix),
             Want::Model => (model_items(session, current, &request.prefix), false),
             Want::Field { model } => (field_items(session, current, model, &request.prefix), false),
+            Want::DomainField { model, chain } => (domain_field_items(session, current, model, chain, &request.prefix), false),
+            Want::Operator => (operator_items(session, &request.prefix), false),
+            Want::DomainValue { model, chain, field } => (domain_value_items(session, current, model, chain, field, &request.prefix), false),
             Want::Selection { model, field } => (selection_items(session, current, model, field, &request.prefix), false),
             Want::Variables(names) => (variable_items(names, &request.prefix), false),
         };
@@ -494,6 +503,9 @@ fn attr_request(session: &mut SessionInfo, current: ModuleKey, text: &str, offse
             None => None,
         };
     }
+    if in_arch && matches!((tag.name.as_str(), attr), ("filter", "domain") | ("field", "domain" | "filter_domain")) {
+        return domain_request(session, current, text, offset, ancestors, tag, attr, start, end);
+    }
     if tag.name == "field" {
         match attr {
             "ref" if !in_arch => {
@@ -531,6 +543,51 @@ fn attr_request(session: &mut SessionInfo, current: ModuleKey, text: &str, offse
         }
     }
     None
+}
+
+/// The completion in the domain of a `<filter>` or `<field>` of a view: the field paths of the
+/// terms are about the model of the view (the comodel of the field for the `domain` of a
+/// `<field>`), the second element of a term is an operator.
+fn domain_request(session: &mut SessionInfo, current: ModuleKey, text: &str, offset: usize, ancestors: &[Elem], tag: &Elem, attr: &str, start: usize, end: usize) -> Option<Request> {
+    let mut model = arch_model(session, current, ancestors)?;
+    if tag.name == "field" && attr == "domain" {
+        model = comodel_name(session, current, &model, tag.attr("name")?)?;
+    }
+    let before = decode_entities(text.get(start..offset)?);
+    let (term_index, typed) = FeaturesUtils::domain_term_cursor(&before)?;
+    // The word under the caret is replaced as a whole
+    let mut word_end = offset;
+    while word_end < end && is_word_byte(text.as_bytes()[word_end]) {
+        word_end += 1;
+    }
+    match term_index {
+        0 => {
+            let mut chain: Vec<String> = typed.split('.').map(str::to_string).collect();
+            let prefix = chain.pop()?;
+            let range = offset.checked_sub(prefix.len())?..word_end;
+            Some(Request { want: Want::DomainField { model, chain }, range, prefix })
+        },
+        1 | 2 => {
+            // `<` and `>` are written as entities in the source
+            let raw_typed = typed.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+            if !text.get(..offset)?.ends_with(&raw_typed) {
+                return None;
+            }
+            let range = offset - raw_typed.len()..word_end;
+            if term_index == 1 {
+                return Some(Request { want: Want::Operator, range, prefix: typed });
+            }
+            let path = FeaturesUtils::domain_term_field_path(&before)?;
+            let mut chain: Vec<String> = path.split('.').map(str::to_string).collect();
+            let field = chain.pop()?;
+            Some(Request { want: Want::DomainValue { model, chain, field }, range, prefix: typed })
+        },
+        _ => None,
+    }
+}
+
+fn is_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
 /// Model names are written as the text of a few fields; everything else holds free text.
@@ -813,6 +870,38 @@ fn field_items(session: &mut SessionInfo, current: ModuleKey, model: &str, prefi
     let Some(main) = FeaturesUtils::model_main_symbol(session, model, Some(current)) else {
         return vec![];
     };
+    fields_of_model_items(session, current, main, prefix)
+}
+
+/// The fields of the model reached from `model` by following `chain`, one field per step.
+fn domain_field_items(session: &mut SessionInfo, current: ModuleKey, model: &str, chain: &[String], prefix: &str) -> Vec<CompletionItem> {
+    let Some(main) = follow_fields(session, current, model, chain) else {
+        return vec![];
+    };
+    fields_of_model_items(session, current, main, prefix)
+}
+
+/// The model reached from `model` by following the relational fields of `chain`.
+fn follow_fields(session: &mut SessionInfo, current: ModuleKey, model: &str, chain: &[String]) -> Option<SymbolKey> {
+    let mut main = FeaturesUtils::model_main_symbol(session, model, Some(current))?;
+    for field in chain {
+        main = FeaturesUtils::comodel_of_field(session, main, Some(current), field)?;
+    }
+    Some(main)
+}
+
+fn domain_value_items(session: &mut SessionInfo, current: ModuleKey, model: &str, chain: &[String], field: &str, prefix: &str) -> Vec<CompletionItem> {
+    let Some(main) = follow_fields(session, current, model, chain) else {
+        return vec![];
+    };
+    selection_items_of(session, current, main, field, prefix)
+}
+
+fn operator_items(session: &SessionInfo, prefix: &str) -> Vec<CompletionItem> {
+    crate::features::completion::domain_comparator_items(session).into_iter().filter(|item| item.label.starts_with(prefix)).collect()
+}
+
+fn fields_of_model_items(session: &mut SessionInfo, current: ModuleKey, main: SymbolKey, prefix: &str) -> Vec<CompletionItem> {
     let mut fields = SymbolTable::all_fields(main, session, Some(current))
         .into_iter()
         .filter(|(name, _)| name.starts_with(prefix))
@@ -850,12 +939,14 @@ fn selection_items(session: &mut SessionInfo, current: ModuleKey, model: &str, f
     let Some(main) = FeaturesUtils::model_main_symbol(session, model, Some(current)) else {
         return vec![];
     };
+    selection_items_of(session, current, main, field, prefix)
+}
+
+fn selection_items_of(session: &mut SessionInfo, current: ModuleKey, main: SymbolKey, field: &str, prefix: &str) -> Vec<CompletionItem> {
     let mut values: Vec<(String, Option<String>)> = vec![];
-    for variable in selection_variables(session, current, main, field) {
-        for (key, label) in selection_pairs(session, variable) {
-            if key.starts_with(prefix) && !values.iter().any(|(known, _)| *known == key) {
-                values.push((key, label));
-            }
+    for (key, label) in selection_values(session, current, main, field, 5) {
+        if key.starts_with(prefix) && !values.iter().any(|(known, _)| *known == key) {
+            values.push((key, label));
         }
     }
     values.into_iter().map(|(key, label)| CompletionItem {
@@ -867,19 +958,44 @@ fn selection_items(session: &mut SessionInfo, current: ModuleKey, model: &str, f
     }).collect()
 }
 
+/// The `(key, label)` pairs of the Selection field `field` of the model `main`, in every
+/// declaration of it. A field declared with `related=` has the pairs of the field it copies.
+fn selection_values(session: &mut SessionInfo, current: ModuleKey, main: SymbolKey, field: &str, depth: u8) -> Vec<(String, Option<String>)> {
+    let mut values = vec![];
+    for variable in selection_variables(session, current, main, field) {
+        let (pairs, related) = selection_pairs(session, variable);
+        values.extend(pairs);
+        let Some(related) = related.filter(|_| depth > 0) else { continue };
+        let mut path: Vec<&str> = related.split('.').collect();
+        let Some(target_field) = path.pop() else { continue };
+        let mut target = Some(main);
+        for step in path {
+            target = target.and_then(|model| FeaturesUtils::comodel_of_field(session, model, Some(current), step));
+        }
+        if let Some(target) = target {
+            values.extend(selection_values(session, current, target, target_field, depth - 1));
+        }
+    }
+    values
+}
+
 /// The `(key, label)` pairs written literally in the declaration of a Selection field: its first
-/// argument, `selection` and `selection_add`.
-fn selection_pairs(session: &mut SessionInfo, variable: VariableKey) -> Vec<(String, Option<String>)> {
+/// argument, `selection` and `selection_add`. Also the `related` path of the declaration.
+fn selection_pairs(session: &mut SessionInfo, variable: VariableKey) -> (Vec<(String, Option<String>)>, Option<String>) {
     let st = session.st();
     let range = st[variable].range;
-    let Some(file) = st.get_file(variable.into()) else { return vec![] };
-    let Some(path) = st.paths(file.into()).first().cloned() else { return vec![] };
-    let Some(file_info) = session.file_mgr().get_file_info(&path) else { return vec![] };
+    let Some(file) = st.get_file(variable.into()) else { return (vec![], None) };
+    let Some(path) = st.paths(file.into()).first().cloned() else { return (vec![], None) };
+    let Some(file_info) = session.file_mgr().get_file_info(&path) else { return (vec![], None) };
     if !session.file_mgr()[file_info].file_info_ast.ast.is_built() {
         FileInfo::prepare_ast(session, file_info);
     }
-    let Some(ast) = session.file_mgr()[file_info].file_info_ast.ast.as_py_ast().cloned() else { return vec![] };
-    let Some(call) = find_declaration_call(ast.get_stmts(), range) else { return vec![] };
+    let Some(ast) = session.file_mgr()[file_info].file_info_ast.ast.as_py_ast().cloned() else { return (vec![], None) };
+    let Some(call) = find_declaration_call(ast.get_stmts(), range) else { return (vec![], None) };
+    let related = match call.arguments.find_keyword("related").map(|keyword| &keyword.value) {
+        Some(Expr::StringLiteral(related)) => Some(related.value.to_str().to_string()),
+        _ => None,
+    };
     let mut sources: Vec<&Expr> = vec![];
     if let Some(keyword) = call.arguments.find_keyword("selection") {
         sources.push(&keyword.value);
@@ -902,7 +1018,7 @@ fn selection_pairs(session: &mut SessionInfo, variable: VariableKey) -> Vec<(Str
             pairs.push((key.value.to_str().to_string(), label));
         }
     }
-    pairs
+    (pairs, related)
 }
 
 /// The call assigned to the variable whose name is at `target`, in the classes of a file.

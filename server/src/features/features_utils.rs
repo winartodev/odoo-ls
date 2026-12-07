@@ -428,6 +428,35 @@ impl FeaturesUtils {
         results
     }
 
+    /// The first string of the term that is open at the end of `before` (the text of a
+    /// domain up to the cursor): the field path of the term the cursor is in.
+    pub fn domain_term_field_path(before: &str) -> Option<String> {
+        let mut term_starts: Vec<usize> = vec![];
+        let mut quote: Option<char> = None;
+        for (index, c) in before.char_indices() {
+            if let Some(quote_char) = quote {
+                if c == quote_char {
+                    quote = None;
+                }
+                continue;
+            }
+            match c {
+                '\'' | '"' => quote = Some(c),
+                '(' | '[' | '{' => term_starts.push(index),
+                ')' | ']' | '}' => {
+                    term_starts.pop();
+                },
+                _ => {},
+            }
+        }
+        // The first container is the domain itself, the second one the term
+        let rest = &before[*term_starts.get(1)? + 1..];
+        let open = rest.find(['\'', '"'])?;
+        let quote_char = rest[open..].chars().next()?;
+        let body = &rest[open + 1..];
+        Some(body[..body.find(quote_char)?].to_string())
+    }
+
     /// Where the end of `before` (the text of a domain up to the cursor) stands when it is in a
     /// quoted string that is an element of a term (`('field', 'operator', value)`) of the domain:
     /// the index of the element in the term and the text of the string typed so far. The text is
@@ -464,6 +493,8 @@ impl FeaturesUtils {
         let (_, typed) = quote?;
         match containers.as_slice() {
             [('[', _), ('(' | '[', index)] => Some((*index, typed)),
+            // An element of the list of values of a term (`'in'`, `'not in'`)
+            [('[', _), ('(' | '[', 2), ('(' | '[', _)] => Some((2, typed)),
             _ => None,
         }
     }

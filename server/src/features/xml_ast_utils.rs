@@ -9,6 +9,7 @@ use crate::{
             symbol_keys::{ModuleKey, SourceFileKey, SymbolKey, XmlId},
         },
     },
+    features::{features_utils::FeaturesUtils, xml_semantic_tokens::XmlSemanticTokens},
     threads::SessionInfo,
 };
 use roxmltree::{Attribute, Node};
@@ -48,6 +49,7 @@ impl XmlAstUtils {
         if node.is_element() {
             XmlAstUtils::scan_format_xml_id_under_cursor(session, node, offset, from_module, results, on_dep_only);
             XmlAstUtils::scan_eval_ref_under_cursor(session, node, offset, from_module, results, on_dep_only);
+            XmlAstUtils::scan_domain_under_cursor(session, node, offset, from_module, scope, results, on_dep_only);
             match node.tag_name().name()  {
                 "record" => {
                     XmlAstUtils::visit_record(session, node, offset, from_module, scope, results, on_dep_only);
@@ -72,6 +74,74 @@ impl XmlAstUtils {
             }
         } else if node.is_text() {
             XmlAstUtils::visit_text(session, node, offset, from_module, scope, results, on_dep_only);
+        }
+    }
+
+    /// The attributes of `node` that hold a domain, with whether its field paths are about the
+    /// comodel of the field: `filter_domain` on a `<field>` and `domain` on a `<filter>` are about
+    /// the model of the view, `domain` on a `<field>` is about the comodel of that field.
+    pub(crate) fn domain_attributes<'a, 'input>(node: &Node<'a, 'input>) -> Vec<(Attribute<'a, 'input>, bool)> {
+        let mut attributes = vec![];
+        match node.tag_name().name() {
+            "field" => {
+                attributes.extend(node.attribute_node("filter_domain").map(|attr| (attr, false)));
+                attributes.extend(node.attribute_node("domain").map(|attr| (attr, true)));
+            },
+            "filter" => attributes.extend(node.attribute_node("domain").map(|attr| (attr, false))),
+            _ => {},
+        }
+        attributes
+    }
+
+    /// The model the field paths of a domain attribute of `node` are resolved from.
+    pub(crate) fn domain_base(session: &mut SessionInfo, record_model: &str, node: &Node, on_comodel: bool, from_module: Option<ModuleKey>) -> Option<SymbolKey> {
+        let base = FeaturesUtils::model_main_symbol(session, record_model, from_module)?;
+        if !on_comodel {
+            return Some(base);
+        }
+        FeaturesUtils::comodel_of_field(session, base, from_module, node.attribute("name")?)
+    }
+
+    /// The field symbols of each segment of the field paths of the domain in `attr`, with the
+    /// byte range of the segment in `text`. A value that is not the one written in the file
+    /// (entities in the middle of a segment) gives nothing for the segments it affects.
+    pub(crate) fn domain_segments(session: &mut SessionInfo, text: &str, attr: &Attribute, base: SymbolKey, from_module: Option<ModuleKey>) -> Vec<(Range<usize>, Vec<SymbolKey>)> {
+        let value_range = attr.range_value();
+        let Some((decoded, offsets)) = XmlSemanticTokens::decode_attribute(&text[value_range.clone()]) else { return vec![] };
+        if decoded != attr.value() {
+            return vec![];
+        }
+        let mut results = vec![];
+        for span in FeaturesUtils::domain_field_spans(&decoded) {
+            let path = &decoded[span.clone()];
+            for (segment, symbols) in FeaturesUtils::resolve_field_path(session, base, from_module, path) {
+                let (start, end) = (span.start + segment.start, span.start + segment.end);
+                // Entities in the middle of a segment have no 1:1 source range
+                if offsets[end] - offsets[start] == end - start {
+                    results.push((value_range.start + offsets[start]..value_range.start + offsets[end], symbols));
+                }
+            }
+        }
+        results
+    }
+
+    /// Definition/hover on a field of the domain of a `<filter>` or `<field>`.
+    fn scan_domain_under_cursor(session: &mut SessionInfo, node: &Node, offset: usize, from_module: Option<ModuleKey>, scope: XmlScope, results: &mut (Vec<SymbolKey>, Option<Range<usize>>), on_dep_only: bool) {
+        let Some(record_model) = scope.record_model.filter(|m| !m.is_empty()) else { return };
+        let from_module = if on_dep_only { from_module } else { None };
+        for (attr, on_comodel) in XmlAstUtils::domain_attributes(node) {
+            let value_range = attr.range_value();
+            if offset < value_range.start || offset > value_range.end {
+                continue;
+            }
+            let Some(base) = XmlAstUtils::domain_base(session, record_model, node, on_comodel, from_module) else { continue };
+            for (range, symbols) in XmlAstUtils::domain_segments(session, node.document().input_text(), &attr, base, from_module) {
+                if range.start <= offset && offset <= range.end {
+                    results.0.extend(symbols);
+                    results.1 = Some(range);
+                    return;
+                }
+            }
         }
     }
 

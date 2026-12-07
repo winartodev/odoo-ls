@@ -199,6 +199,7 @@ pub struct SyncOdoo {
     pub capabilities: lsp_types::ClientCapabilities,
     pub encoding: PositionEncoding,
     pub opened_files: Vec<String>,
+    pub validate_opened_only: bool, // if true, VALIDATION (the source of diagnostics) only runs for opened workspace files. Set by the LSP server, never by the CLI
     pub symbol_table: SymbolTable,
     pub evaluation_search: Option<ReferenceTarget>, //If set, any evaluation will be check against this value. If evaluation matches, location is kept in evaluation_locations
     pub evaluation_locations: Vec<Location>,
@@ -263,6 +264,7 @@ impl SyncOdoo {
             capabilities: lsp_types::ClientCapabilities::default(),
             encoding: PositionEncoding::Utf16,
             opened_files: vec![],
+            validate_opened_only: false,
             symbol_table: SymbolTable::new(),
             evaluation_search: None,
             evaluation_locations: vec![],
@@ -2152,6 +2154,11 @@ impl Odoo {
                                 BuildScheduler::process_rebuilds(session, false);
                             } else if updated {
                                 Odoo::update_file_index(session, &path, file_extension, true, false);
+                            } else if session.sync_odoo.validate_opened_only
+                                && let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, &path)
+                                && BuildScheduler::queue_validation_of_opened_file(session, file_symbol) {
+                                // Validation of this file was skipped at indexing, as it was not opened
+                                BuildScheduler::process_rebuilds(session, false);
                             }
                         }
                     },

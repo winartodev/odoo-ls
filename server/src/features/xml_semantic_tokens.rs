@@ -12,7 +12,6 @@ use crate::core::odoo::SyncOdoo;
 use crate::core::symbols::ModuleSymbol;
 use crate::core::xml_eval_context;
 use crate::core::symbols::symbol_keys::{ModuleKey, SourceFileKey, SymbolKey};
-use crate::features::features_utils::FeaturesUtils;
 use crate::features::semantic_tokens::TokType;
 use crate::features::xml_ast_utils::{XmlAstUtils, XmlScope};
 use crate::threads::SessionInfo;
@@ -230,44 +229,13 @@ impl XmlSemanticTokens {
         })
     }
 
-    /// `domain` on a `<field>` is about the comodel of that field; `filter_domain` on a `<field>`
-    /// and `domain` on a `<filter>` are about the model of the view.
+    /// One `odooField` token per resolved segment of the field paths of the domain attributes of `node`.
     fn visit_domain_attributes(session: &mut SessionInfo, ctx: &mut XmlTokenCtx, node: &Node, scope: XmlScope) {
         let Some(record_model) = scope.record_model.filter(|m| !m.is_empty()) else { return };
-        let tag = node.tag_name().name();
-        let domain_attr = match tag {
-            "field" => node.attribute_node("filter_domain").map(|attr| (attr, false))
-                .or_else(|| node.attribute_node("domain").map(|attr| (attr, true))),
-            "filter" => node.attribute_node("domain").map(|attr| (attr, false)),
-            _ => None,
-        };
-        let Some((attr, on_comodel)) = domain_attr else { return };
-        let Some(base) = FeaturesUtils::model_main_symbol(session, record_model, Some(ctx.from_module)) else { return };
-        let base = if on_comodel {
-            let Some(field_name) = node.attribute("name") else { return };
-            let Some(comodel) = FeaturesUtils::comodel_of_field(session, base, Some(ctx.from_module), field_name) else { return };
-            comodel
-        } else {
-            base
-        };
-        Self::domain_tokens(session, ctx, &attr, base);
-    }
-
-    /// One `odooField` token per resolved segment of the field paths of the domain in `attr`.
-    fn domain_tokens(session: &mut SessionInfo, ctx: &mut XmlTokenCtx, attr: &Attribute, base: SymbolKey) {
-        let value_range = attr.range_value();
-        let Some((decoded, offsets)) = Self::decode_attribute(&ctx.text[value_range.clone()]) else { return };
-        if decoded != attr.value() {
-            return;
-        }
-        for span in FeaturesUtils::domain_field_spans(&decoded) {
-            let path = &decoded[span.clone()];
-            for (segment, _) in FeaturesUtils::resolve_field_path(session, base, Some(ctx.from_module), path) {
-                let (start, end) = (span.start + segment.start, span.start + segment.end);
-                // Entities in the middle of a segment have no 1:1 source range
-                if offsets[end] - offsets[start] == end - start {
-                    ctx.found.push((value_range.start + offsets[start]..value_range.start + offsets[end], TokType::OdooField));
-                }
+        for (attr, on_comodel) in XmlAstUtils::domain_attributes(node) {
+            let Some(base) = XmlAstUtils::domain_base(session, record_model, node, on_comodel, Some(ctx.from_module)) else { continue };
+            for (range, _) in XmlAstUtils::domain_segments(session, ctx.text, &attr, base, Some(ctx.from_module)) {
+                ctx.found.push((range, TokType::OdooField));
             }
         }
     }
@@ -283,7 +251,7 @@ impl XmlSemanticTokens {
     /// Decode the source text of an attribute value like the XML parser does (predefined and
     /// numeric entities, whitespace normalization). Returns the value and, for each byte of it plus
     /// the end, the byte offset in `raw` it comes from, so a range of the value maps back to the source.
-    fn decode_attribute(raw: &str) -> Option<(String, Vec<usize>)> {
+    pub(crate) fn decode_attribute(raw: &str) -> Option<(String, Vec<usize>)> {
         let mut decoded = String::with_capacity(raw.len());
         let mut offsets = Vec::with_capacity(raw.len() + 1);
         let push = |decoded: &mut String, offsets: &mut Vec<usize>, c: char, source: usize, is_entity: bool| {

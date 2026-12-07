@@ -35,3 +35,4 @@ pub mod magic_fields_comodel;
 pub mod panic_super_arg;
 pub mod test_csv_diagnostics;
 pub mod test_duplicate_template;
+pub mod test_validate_opened_only;

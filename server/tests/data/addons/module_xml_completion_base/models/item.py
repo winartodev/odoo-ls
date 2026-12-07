@@ -17,3 +17,4 @@ class XcLine(models.Model):
 
     item_id = fields.Many2one('xc.item')
     qty = fields.Integer()
+    item_state = fields.Selection(related='item_id.state')
