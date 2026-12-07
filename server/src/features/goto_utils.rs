@@ -38,6 +38,7 @@ use crate::{
 
 pub enum GotoRequest {
     Definition,
+    References,
     Declaration,
 }
 
@@ -158,6 +159,27 @@ impl GotoUtils {
         }
     }
 
+    /// Methods named like `function` that it overrides: same-named functions on the classes
+    /// after its class in the model resolution order (the targets of `super()`), closest
+    /// override first. Empty when `function` is not a method or nothing is overridden.
+    fn overridden_methods(session: &mut SessionInfo, function: SymbolKey) -> Vec<SymbolKey> {
+        let Some(SymbolKey::Class(class)) = session.st().parent(function) else {
+            return vec![];
+        };
+        let name = session.st().name(function).to_string();
+        let from_module = session.st().find_module(class);
+        let (symbols, _) = SymbolTable::get_member_symbol(session, class.into(), &name, from_module, false, false, true, true, true);
+        let mut methods = symbols.into_iter()
+            .filter(|sym| *sym != function && matches!(sym, SymbolKey::Function(_)))
+            .collect::<Vec<_>>();
+        // A module that depends on more modules is loaded after them: it overrides first.
+        let depth = |session: &mut SessionInfo, sym: SymbolKey| {
+            session.st().find_module(sym).map_or(0, |m| session.st()[m].get_all_depends().len())
+        };
+        methods.sort_by_cached_key(|sym| std::cmp::Reverse(depth(session, *sym)));
+        methods
+    }
+
     pub fn get_symbols(session: &mut SessionInfo,
         goto_request: GotoRequest,
         file_symbol: SourceFileKey,
@@ -203,8 +225,8 @@ impl GotoUtils {
             }
             false
         });
-        if let Some(expr) = expr && dislay_name_found {
-            GotoUtils::add_display_name_compute_methods(session, &mut definition_sources, &expr, file_symbol, offset);
+        if let Some(ref expr) = expr && dislay_name_found {
+            GotoUtils::add_display_name_compute_methods(session, &mut definition_sources, expr, file_symbol, offset);
         }
         let mut index = 0;
         while index < evaluations.len() {
@@ -222,11 +244,23 @@ impl GotoUtils {
                 index += 1;
                 continue;
             }
-            if matches!(goto_request, GotoRequest::Definition) {
+            if matches!(goto_request, GotoRequest::Definition | GotoRequest::References) {
                 let eval_ptr = eval.symbol.get_symbol(session, None, &mut vec![], None);
                 let end_symbols = SymbolTable::follow_imported_ref(&eval_ptr, session, None);
+                // On the name of a method in its `def`: go to the methods it overrides, not to itself
+                let on_def_name = matches!(goto_request, GotoRequest::Definition) && matches!(expr, Some(ExprOrIdent::Ident(_)));
                 for end_symbol in end_symbols.iter() {
                     if let Some(symbol) = end_symbol.upgrade_weak(session.st()) {
+                        if on_def_name && matches!(symbol, SymbolKey::Function(_))
+                            && matches!(session.st().parent(symbol), Some(SymbolKey::Class(_))) {
+                            for overridden in GotoUtils::overridden_methods(session, symbol) {
+                                definition_sources.push(GotoSource{
+                                    source: GotoSourceType::SymbolKey(overridden),
+                                    origin_selection_range: None
+                                });
+                            }
+                            continue;
+                        }
                         definition_sources.push(GotoSource{
                             source: GotoSourceType::SymbolKey(symbol),
                             origin_selection_range: None

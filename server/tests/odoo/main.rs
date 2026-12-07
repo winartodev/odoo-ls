@@ -20,6 +20,7 @@ mod test_lambda_domain;
 mod test_language;
 mod test_ls;
 mod test_manifest;
+mod test_override_navigation;
 mod test_module_lifecycle;
 mod test_override_completion;
 mod test_references;

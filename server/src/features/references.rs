@@ -86,7 +86,7 @@ impl ReferenceFeature {
         let def_sources = match ast_kind {
             AstKind::Pending => return None,
             AstKind::PythonAst => {
-                GotoUtils::get_symbols(session, GotoRequest::Definition, file_symbol, file_info, line, character)
+                GotoUtils::get_symbols(session, GotoRequest::References, file_symbol, file_info, line, character)
             },
             AstKind::XmlAst => {
                 GotoUtils::get_symbols_xml(session, file_symbol, file_info, line, character)
