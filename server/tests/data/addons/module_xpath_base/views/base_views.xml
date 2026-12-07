@@ -1,0 +1,31 @@
+<odoo>
+    <record id="xp_base_form" model="ir.ui.view">
+        <field name="name">xp.item.form</field>
+        <field name="model">xp.item</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <group name="main">
+                        <field name="name"/>
+                        <field name="partner_id" string="Partner"/>
+                        <div class="a b c" name="box"/>
+                        <div class="a" name="only_a"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="xp_mid_form" model="ir.ui.view">
+        <field name="name">xp.item.form.mid</field>
+        <field name="model">xp.item</field>
+        <field name="inherit_id" ref="xp_base_form"/>
+        <field name="arch" type="xml">
+            <data>
+                <xpath expr="//field[@name='name']" position="after">
+                    <field name="mid_field"/>
+                </xpath>
+            </data>
+        </field>
+    </record>
+</odoo>

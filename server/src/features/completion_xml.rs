@@ -23,6 +23,7 @@ use crate::core::symbols::symbol_keys::{ModuleKey, SourceFileKey, SymbolKey, Var
 use crate::core::xml_eval_context;
 use crate::features::features_utils::FeaturesUtils;
 use crate::features::xml_expr_completion::{self, ExprWant};
+use crate::features::xml_view_inherit;
 use crate::threads::SessionInfo;
 
 /// Most items an answer holds. Core and enterprise hold tens of thousands of XML ids: the typed
@@ -434,6 +435,9 @@ fn attr_request(session: &mut SessionInfo, current: ModuleKey, text: &str, offse
     let whole = start..end;
     let value = tag.attr(attr).unwrap_or_default();
     let in_arch = arch_index(ancestors).is_some();
+    if tag.name == "xpath" && attr == "expr" {
+        return xpath_request(session, current, text, offset, ancestors, start, end);
+    }
     if xml_eval_context::is_eval_element(&tag.name) && xml_eval_context::is_eval_attribute(attr) {
         // Only the id inside `ref('...')` is completed in an expression
         let range = xml_eval_context::ref_at(text, start, end, offset)?;
@@ -590,6 +594,36 @@ fn is_word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
+/// The `inherit_id` of the view an element is in, as written: the `ref` of the field of its
+/// record, or the attribute of its `<template>`.
+fn inherited_view(ancestors: &[Elem]) -> Option<String> {
+    match arch_index(ancestors) {
+        Some(arch) => ancestors[..arch].iter().rev().find(|elem| elem.name == "record")?.field("inherit_id")?.reference.clone(),
+        None => ancestors.iter().rev().find(|elem| elem.name == "template")?.attr("inherit_id").map(str::to_string),
+    }
+}
+
+/// Completion in the `expr` of an `<xpath>`: tag names, and the `@name` or `@string` of the nodes
+/// of the parent views.
+fn xpath_request(session: &mut SessionInfo, current: ModuleKey, text: &str, offset: usize, ancestors: &[Elem], start: usize, end: usize) -> Option<Request> {
+    let before = text.get(start..offset)?;
+    let context = xml_view_inherit::expr_context(before)?;
+    let chain = xml_view_inherit::resolve_chain(session, current, &inherited_view(ancestors)?)?;
+    let names = xml_view_inherit::completion_names(&chain, &context);
+    let (range_start, range_end) = match &context {
+        xml_view_inherit::ExprContext::Tag { prefix } => {
+            let tail = text[offset..end].find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':' | '.'))).map_or(end, |p| offset + p);
+            (offset - prefix.len(), tail)
+        },
+        xml_view_inherit::ExprContext::Value { prefix, .. } => {
+            let tail = text[offset..end].find(['\'', '"']).map_or(end, |p| offset + p);
+            (offset - prefix.len(), tail)
+        },
+    };
+    let prefix = text.get(range_start..offset)?.to_string();
+    Some(Request { want: Want::Variables(names), range: range_start..range_end, prefix })
+}
+
 /// Model names are written as the text of a few fields; everything else holds free text.
 fn is_model_text_field(model: &str, field: &str) -> bool {
     matches!(field, "model" | "res_model" | "parent_res_model")
@@ -661,7 +695,7 @@ fn comodel_name(session: &mut SessionInfo, current: ModuleKey, model: &str, fiel
 }
 
 /// The records an XML id (qualified or not) designates, as seen from the module `current`.
-fn lookup_xml_id(session: &SessionInfo, current: ModuleKey, xml_id: &str) -> Vec<XmlId> {
+pub(crate) fn lookup_xml_id(session: &SessionInfo, current: ModuleKey, xml_id: &str) -> Vec<XmlId> {
     let parts = xml_id.split('.').collect::<Vec<_>>();
     let module = match parts.as_slice() {
         [_] => Some(current),

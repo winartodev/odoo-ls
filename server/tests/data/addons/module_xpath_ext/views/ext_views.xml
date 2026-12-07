@@ -1,0 +1,138 @@
+<odoo>
+    <record id="xp_ext_direct" model="ir.ui.view">
+        <field name="name">xp.item.form.direct</field>
+        <field name="model">xp.item</field>
+        <field name="inherit_id" ref="module_xpath_base.xp_base_form"/>
+        <field name="arch" type="xml">
+            <data>
+                <xpath expr="//field[@name='partner_id']" position="after"/>
+                <xpath expr="//field[@name='absent_direct']" position="after"/>
+                <xpath expr="//group[@name='main']/field[@name='partner_id']" position="after"/>
+                <xpath expr="//field[@name='absent_in_path']/.." position="after"/>
+                <xpath expr="//field[@name='absent_union'] | //field[@name='partner_id']" position="after"/>
+                <xpath expr="ancestor::absent_axis" position="after"/>
+                <xpath expr="//div[hasclass('a', 'b')]" position="after"/>
+                <xpath expr="//div[hasclass('b', 'absent_class')]" position="after"/>
+                <xpath expr="//field[hasclass('absent_no_class_attr')]" position="after"/>
+                <xpath expr="//group[@name='main']/field[3]" position="after"/>
+                <xpath expr="//div" position="after"/>
+            </data>
+        </field>
+    </record>
+
+    <record id="xp_ext_grand" model="ir.ui.view">
+        <field name="name">xp.item.form.grand</field>
+        <field name="model">xp.item</field>
+        <field name="inherit_id" ref="module_xpath_base.xp_mid_form"/>
+        <field name="arch" type="xml">
+            <data>
+                <xpath expr="//field[@name='partner_id']" position="after"/>
+                <xpath expr="//field[@name='mid_field']" position="after"/>
+                <xpath expr="//field[@name='absent_grand']" position="after"/>
+            </data>
+        </field>
+    </record>
+
+    <record id="xp_sib_a" model="ir.ui.view">
+        <field name="name">xp.item.form.sibling.a</field>
+        <field name="model">xp.item</field>
+        <field name="inherit_id" ref="module_xpath_base.xp_base_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='name']" position="after">
+                <field name="sib_field"/>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="xp_sib_b" model="ir.ui.view">
+        <field name="name">xp.item.form.sibling.b</field>
+        <field name="model">xp.item</field>
+        <field name="inherit_id" ref="module_xpath_base.xp_base_form"/>
+        <field name="priority">16</field>
+        <field name="arch" type="xml">
+            <data>
+                <xpath expr="//field[@name='sib_field']" position="after"/>
+                <xpath expr="//field[@name='sib_child_field']" position="after"/>
+            </data>
+        </field>
+    </record>
+
+    <record id="xp_sib_child" model="ir.ui.view">
+        <field name="name">xp.item.form.sibling.child</field>
+        <field name="model">xp.item</field>
+        <field name="inherit_id" ref="xp_sib_a"/>
+        <field name="priority">99</field>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='sib_field']" position="after">
+                <field name="sib_child_field"/>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="xp_sib_c" model="ir.ui.view">
+        <field name="name">xp.item.form.sibling.c</field>
+        <field name="model">xp.item</field>
+        <field name="inherit_id" ref="module_xpath_base.xp_base_form"/>
+        <field name="priority">1</field>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='sib_field']" position="before"/>
+        </field>
+    </record>
+
+    <record id="xp_cyc_a" model="ir.ui.view">
+        <field name="name">xp.item.form.cycle.a</field>
+        <field name="model">xp.item</field>
+        <field name="inherit_id" ref="xp_cyc_b"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='absent_cycle_a']" position="after"/>
+        </field>
+    </record>
+
+    <record id="xp_cyc_b" model="ir.ui.view">
+        <field name="name">xp.item.form.cycle.b</field>
+        <field name="model">xp.item</field>
+        <field name="inherit_id" ref="xp_cyc_a"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='absent_cycle_b']" position="after"/>
+        </field>
+    </record>
+
+    <record id="xp_primary" model="ir.ui.view">
+        <field name="name">xp.item.form.primary</field>
+        <field name="model">xp.item</field>
+        <field name="inherit_id" ref="module_xpath_base.xp_base_form"/>
+        <field name="mode">primary</field>
+        <field name="arch" type="xml">
+            <data>
+                <xpath expr="//field[@name='partner_id']" position="after"/>
+                <xpath expr="//field[@name='absent_primary']" position="after"/>
+            </data>
+        </field>
+    </record>
+
+    <record id="xp_unresolved" model="ir.ui.view">
+        <field name="name">xp.item.form.unresolved</field>
+        <field name="model">xp.item</field>
+        <field name="inherit_id" ref="module_xpath_base.xp_does_not_exist"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='absent_unresolved']" position="after"/>
+        </field>
+    </record>
+
+    <record id="xp_self_added" model="ir.ui.view">
+        <field name="name">xp.item.form.self.added</field>
+        <field name="model">xp.item</field>
+        <field name="inherit_id" ref="module_xpath_base.xp_base_form"/>
+        <field name="arch" type="xml">
+            <data>
+                <xpath expr="//field[@name='partner_id']" position="after">
+                    <field name="own_field"/>
+                </xpath>
+                <xpath expr="//field[@name='own_field']" position="after"/>
+                <xpath expr="//field[@name='own_field_replaced']" position="replace">
+                    <field name="own_field_replaced"/>
+                </xpath>
+            </data>
+        </field>
+    </record>
+</odoo>

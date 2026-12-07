@@ -12,6 +12,7 @@ use crate::features::context_key::ContextKeyFeature;
 use crate::features::decimal_precision::DecimalPrecisionFeature;
 use crate::features::http_route::HttpRouteFeature;
 use crate::features::manifest::ManifestFeature;
+use crate::features::xml_view_inherit;
 use crate::features::features_utils::{FeaturesUtils, SegmentPick, StringResolution};
 use crate::utils::HashSet;
 use crate::{
@@ -261,6 +262,10 @@ impl GotoUtils {
         let document = roxmltree::Document::parse(&data);
         let mut sources = vec![];
         if let Ok(document) = document {
+            let view_sources = xml_view_inherit::definition(session, file_symbol, &document, offset);
+            if !view_sources.is_empty() {
+                return view_sources;
+            }
             let root = document.root_element();
             let (xml_ast_results, origin_range) = XmlAstUtils::get_symbols(session, file_symbol, root, offset, true);
             for xml_ast_result in xml_ast_results {

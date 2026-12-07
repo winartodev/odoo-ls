@@ -628,6 +628,14 @@ OLS05077, DiagnosticSetting::Warning, "With t-inherit-mode:'extend', t-name is i
 */
 OLS05078, DiagnosticSetting::Warning, "Name '{0}' is not defined in the evaluation context of '{1}'",
 /**
+* The `expr` of an `<xpath>` in a view that inherits another view matches no node of the parent
+* view, nor of the views it inherits, nor of the views that extend them before this one. Odoo
+* fails to install the view when the node cannot be located. Only expressions made of tags,
+* `[@attr]`, `[@attr='v']`, `[hasclass(...)]`, `[n]`, `and` and `or` are checked, and nothing is
+* reported when the chain of parent views cannot be read in full.
+*/
+OLS05079, DiagnosticSetting::Warning, "The xpath expression '{0}' matches no node of the parent view '{1}'",
+/**
 * Template not found
 */
 OLS06000, DiagnosticSetting::Error, "Template not found",

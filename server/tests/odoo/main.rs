@@ -28,3 +28,4 @@ mod test_semantic_tokens;
 mod test_start_server;
 mod test_xml_domain_navigation;
 mod test_xml_fields;
+mod test_xpath_view_inherit;

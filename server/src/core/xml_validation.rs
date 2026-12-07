@@ -1,3 +1,4 @@
+use crate::features::xml_view_inherit;
 use crate::{constants::BuildStatus, core::{entry_point::EntryPointMgr, file_mgr::{FileInfo, FileMgr}, model::ModelKey, odoo::SyncOdoo, symbols::{ModuleSymbol, storage::xml::xml_field_symbol::XmlFieldName}}, utils::{HashMap, HashSet}};
 
 use lsp_types::{Diagnostic, Position, Range};
@@ -109,6 +110,9 @@ impl XmlValidator {
         }
         let Some(model) = maybe_model else {unreachable!();};
         model_dependencies.push(model);
+        if self.is_in_main_ep {
+            xml_view_inherit::validate_view(session, self.module, xml_data_record, diagnostics, dependencies);
+        }
         // Here we want ALL model definitions
         let main_symbols = session.model_mgr()[model].get_main_symbols(session, Some(self.module)).collect::<Vec<_>>();
         if main_symbols.is_empty() {
