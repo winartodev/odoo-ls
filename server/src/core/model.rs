@@ -316,6 +316,44 @@ impl Model {
         symbol_set
     }
 
+    /// Gets every python class that derives, through `_inherit` only, from the model `model_key`:
+    /// the classes of the model itself, then the classes of each model that inherits it, recursively.
+    /// Only classes living in `origin_module` or in a module depending on it are kept, so the
+    /// origin's own ancestors are left out. `_inherits` (delegation) is not followed.
+    /// The classes are returned in no particular order, and the origin class itself is not removed.
+    pub fn get_derived_classes(session: &SessionInfo, model_key: ModelKey, origin_module: ModuleKey) -> Vec<ClassKey> {
+        let st = &session.sync_odoo.symbol_table;
+        let model_mgr = &session.sync_odoo.model_mgr;
+        let origin_dir_name = &st[origin_module].dir_name;
+        // Reverse index of `_inherit`: inherited model name -> models having a class that inherits it
+        let mut inheritors: HashMap<&OYarn, HashSet<ModelKey>> = HashMap::default();
+        for (_, &key) in model_mgr.iter_models() {
+            for class_key in model_mgr[key].get_python_symbols(st) {
+                let Some(model_data) = &st[class_key]._model else { continue };
+                for inherit in model_data.inherit.iter().filter(|inherit| **inherit != model_data.name) {
+                    inheritors.entry(inherit).or_default().insert(key);
+                }
+            }
+        }
+        let mut visited = HashSet::default();
+        visited.insert(model_key);
+        let mut queue = VecDeque::from([model_key]);
+        let mut result = vec![];
+        while let Some(current) = queue.pop_front() {
+            let current_model = &model_mgr[current];
+            result.extend(current_model.get_python_symbols(st).filter(|class_key| {
+                st.find_module(*class_key)
+                    .is_some_and(|module| ModuleSymbol::is_in_deps(st, module, origin_dir_name))
+            }));
+            for &child in inheritors.get(current_model.name()).into_iter().flatten() {
+                if visited.insert(child) {
+                    queue.push_back(child);
+                }
+            }
+        }
+        result
+    }
+
     /// Gets recursively all models that are inherited using "inherits" mechanism.
     pub fn get_inherits_models(&self, session: &SessionInfo, from_module: Option<ModuleKey>) -> Vec<ModelKey> {
         let st = &session.sync_odoo.symbol_table;

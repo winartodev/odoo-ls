@@ -14,6 +14,7 @@ pub mod manifest;
 pub mod features_utils;
 pub mod goto_utils;
 pub mod hover;
+pub mod implementation;
 pub mod js_references;
 pub mod method_override;
 pub mod node_index_ast;

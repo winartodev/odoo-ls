@@ -29,6 +29,7 @@ use crate::features::references::{ReferenceFeature, ReferenceTarget};
 use crate::features::rename::RenameFeature;
 use crate::features::workspace_symbols::WorkspaceSymbolFeature;
 use crate::features::declaration::DeclarationFeature;
+use crate::features::implementation::ImplementationFeature;
 use crate::features::completion::CompletionFeature;
 use crate::features::completion_xml::XmlCompletionFeature;
 use crate::features::definition::DefinitionFeature;
@@ -1803,6 +1804,39 @@ impl Odoo {
             }
         }
         Ok(None)
+    }
+
+    /// Go to implementation: the classes deriving through `_inherit` from the model under the
+    /// cursor, or the overrides of the method under the cursor.
+    pub fn handle_goto_implementation(session: &mut SessionInfo, params: GotoDefinitionParams) -> Result<Option<GotoDefinitionResponse>, ResponseError> {
+        if session.sync_odoo.state_init == InitState::NOT_READY {
+            return Ok(None);
+        }
+        let position_params = params.text_document_position_params;
+        session.log_message(MessageType::INFO, format!("GoToImplementation requested on {} at {} - {}",
+            *position_params.text_document.uri,
+            position_params.position.line,
+            position_params.position.character));
+        let uri = position_params.text_document.uri.to_string();
+        if !uri.ends_with(".py") {
+            return Ok(None);
+        }
+        let path = FileMgr::uri2pathname(uri.as_str());
+        let file_path = Path::new(&path);
+        let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, file_path) else {
+            return Ok(None);
+        };
+        if SyncOdoo::is_non_main_manifest_file(session.st(), session.ep_mgr(), file_symbol, file_path) {
+            return Ok(None);
+        }
+        let Some(file_info) = session.file_mgr().get_file_info(&path) else {
+            return Ok(None);
+        };
+        if !session.file_mgr()[file_info].file_info_ast.ast.is_built() {
+            FileInfo::prepare_ast(session, file_info);
+        }
+        let items = ImplementationFeature::get_implementations(session, file_symbol, file_info, position_params.position.line, position_params.position.character);
+        Ok(items.map(|items| GotoDefinitionResponse::Array(items.into_iter().map(|item| item.location).collect())))
     }
 
     pub fn handle_references(session: &mut SessionInfo, params: ReferenceParams) -> Result<Option<Vec<Location>>, ResponseError> {

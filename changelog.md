@@ -34,6 +34,7 @@
 
 ### Server
 
+- Go to implementation (`textDocument/implementation`) on a model name goes to the classes deriving from it through `_inherit` (recursively, in module load order). On a method, it goes to its overrides in those classes. `_inherits` is not followed.
 - Automatically detect ANSI color support and add a new CLI argument: `--color [mode]`, where `mode` can be `auto`, `always`, or `never`. `auto` is selected by default.
 - Add a warning for users of tsserver versions earlier than 6. tsserver 6 is the minimum required version for OdooLS.
 
