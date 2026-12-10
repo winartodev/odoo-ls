@@ -98,6 +98,7 @@ debug = true
 [profile.release]
 codegen-units = 1
 lto = "thin"
+strip = true
 
 [profile.dev-release]
 inherits = "release"

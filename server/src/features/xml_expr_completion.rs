@@ -1,19 +1,20 @@
 //! Completion inside the Python expression held by the text of an XML field (the `domain_force` of
-//! `ir.rule`): the variables of its evaluation context, and the attributes of the ones that are
+//! `ir.rule`, the `code` of a server action, ...): the variables of its evaluation context, and the attributes of the ones that are
 //! records. The text is the one of a document being typed, so it is read lexically, from the
 //! start of the text run to the caret, never parsed.
 
 use std::ops::Range;
 
-use crate::core::xml_eval_context::{self, ExprVariable};
+use crate::core::xml_eval_context::{self, ModelSource, TextSyntax};
 use crate::threads::SessionInfo;
 
 /// What the caret asks for in an expression.
 pub enum ExprWant {
     /// A name: `(name, type)` of the variables and constants that can be written here
     Variables(Vec<(String, String)>),
-    /// An attribute of a record: the fields of `model` once `chain` (fields) is followed from it
-    Fields { model: String, chain: Vec<String> },
+    /// An attribute of a record: the fields of the model written at `source` (in the record that
+    /// holds the text) once `chain` (fields) is followed from it
+    Fields { source: ModelSource, chain: Vec<String> },
 }
 
 pub struct ExprCompletion {
@@ -38,7 +39,24 @@ fn in_string(before: &str) -> bool {
 /// `offset`. The text run starts at `run_start`. `None` when this field holds no expression with a
 /// known context, or the caret is not where a name or an attribute goes.
 pub fn complete_text(session: &SessionInfo, text: &str, offset: usize, run_start: usize, model: &str, field: &str) -> Option<ExprCompletion> {
-    let variables = xml_eval_context::text_variables(model, field)?;
+    let context = xml_eval_context::text_context(model, field)?;
+    let mut run_start = run_start;
+    match context.syntax {
+        TextSyntax::Expression => {},
+        // A line of statements: the lines before are not read, a quote there is not ours
+        TextSyntax::Statements => {
+            run_start = text.get(run_start..offset)?.rfind('\n').map_or(run_start, |p| run_start + p + 1);
+        },
+        // The caret has to be in an expression: after a `{{` that is not closed
+        TextSyntax::Inline => {
+            let before = text.get(run_start..offset)?;
+            let open = before.rfind("{{")?;
+            if before[open..].contains("}}") || before[open..].contains("|||") || before[open..].contains('\n') {
+                return None;
+            }
+            run_start += open + 2;
+        },
+    }
     let before = text.get(run_start..offset)?;
     if in_string(before) {
         return None;
@@ -69,15 +87,17 @@ pub fn complete_text(session: &SessionInfo, text: &str, offset: usize, run_start
     }
     let prefix = text[start..offset].to_string();
     if chain.is_empty() {
-        let mut names = variables.iter().map(|variable| (variable.name.to_string(), variable.detail.to_string())).collect::<Vec<_>>();
-        names.extend(xml_eval_context::conditional_variable(session, model, field).map(|v: ExprVariable| (v.name.to_string(), v.detail.to_string())));
+        let mut names = xml_eval_context::offered_variables(session, context).map(|variable| (variable.name.to_string(), variable.detail.to_string())).collect::<Vec<_>>();
         names.extend(["True", "False", "None"].map(|name| (name.to_string(), String::new())));
         return Some(ExprCompletion { want: ExprWant::Variables(names), range: start..end, prefix });
     }
     chain.reverse();
-    let base = variables.iter().find(|variable| variable.name == chain[0])?;
+    let base = context.variables.iter().find(|variable| variable.name == chain[0])?;
+    if matches!(base.model, ModelSource::None) {
+        return None;
+    }
     Some(ExprCompletion {
-        want: ExprWant::Fields { model: base.model?.to_string(), chain: chain.split_off(1) },
+        want: ExprWant::Fields { source: base.model, chain: chain.split_off(1) },
         range: start..end,
         prefix,
     })

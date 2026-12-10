@@ -304,7 +304,7 @@ pub fn semantic_tokens_xml(session: &mut SessionInfo, file_info: FileInfoKey, od
     if raw_tokens.is_empty() {
         return None;
     }
-    Some(SemanticTokensFeature::encode(raw_tokens))
+    Some(SemanticTokensFeature::encode_file(session, file_info, raw_tokens))
 }
 
 /// Collect every template-name attribute value as `(xml_byte_range, is_declaration)` —

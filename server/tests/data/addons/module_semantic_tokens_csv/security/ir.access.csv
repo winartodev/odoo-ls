@@ -1,0 +1,9 @@
+id,name,model_id,group_id/id,operation,domain
+sem_access_state,Sem state,sem.tokens.domain,base.group_user,r,"[('state', '=', 'draft'), ('parent_id.state', '!=', False)]"
+sem_access_quoted,Sem quoted,sem.tokens.domain,base.group_user,r,"[(""bom_id"", ""="", 1)]"
+sem_access_bad_model,Sem bad,no.such.model,base.group_user,r,"[('state', '=', 'x')]"
+sem_access_no_model,Sem none,,base.group_user,r,"[('state', '=', 'x')]"
+sem_access_broken,Sem broken,sem.tokens.domain,base.group_user,r,"[('state', '='"
+sem_access_unicode,Étiquette,sem.tokens.domain,base.group_user,r,"[('other_id.other_name', '=', 'é')]"
+sem_access_after,Sem after,sem.tokens.domain,base.group_user,r,"[('bom_id', '=', 1)]"
+sem_access_empty,Sem empty,sem.tokens.domain,base.group_user,r,

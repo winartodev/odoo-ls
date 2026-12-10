@@ -98,6 +98,13 @@ impl RenameFeature {
                 None => skipped += 1,
             }
         }
+        if matches!(target.kind, TargetKind::Model) {
+            // The `model_<name>` XML ID generated for the model follows it, only where it resolves to this very model
+            let new_id = format!("model_{}", new_name.replace('.', "_"));
+            for location in Self::model_id_locations(session, target.name.as_str()) {
+                changes.entry(location.uri).or_default().push(TextEdit { range: location.range, new_text: new_id.clone() });
+            }
+        }
         for edits in changes.values_mut() {
             edits.sort_by_key(|e| (e.range.start.line, e.range.start.character));
             edits.dedup_by(|a, b| a.range == b.range);
@@ -369,6 +376,63 @@ impl RenameFeature {
             start: file.offset_to_position(from as u32, encoding),
             end: file.offset_to_position((from + len) as u32, encoding),
         })
+    }
+
+    /// Usages of the generated `model_<name>` XML ID of a model, in Python strings, XML and CSV, with or without a module prefix.
+    /// Each whole-word occurrence is resolved the same way go to definition does and kept only when it lands on a class of
+    /// that model, so an id of another model (`base.model_res_partner`) or a lookalike is never touched.
+    /// The returned ranges cover the `model_<name>` part only.
+    fn model_id_locations(session: &mut SessionInfo, model_name: &str) -> Vec<Location> {
+        let id = format!("model_{}", model_name.replace('.', "_"));
+        let mut result = vec![];
+        let encoding = session.sync_odoo.encoding;
+        let paths: Vec<String> = session.file_mgr().iter_file_keys()
+            .map(|key| session.file_mgr()[*key].uri.clone())
+            .filter(|path| [".py", ".xml", ".csv"].iter().any(|ext| path.ends_with(ext)) && session.file_mgr().is_in_workspace(path))
+            .collect();
+        for path in paths {
+            let Some(file_info) = session.file_mgr().get_file_info(&path) else { continue };
+            let Some(text) = session.file_mgr()[file_info].file_info_ast.text_document.as_ref().map(|td| td.contents().to_string()) else { continue };
+            if !text.contains(&id) {
+                continue;
+            }
+            let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, Path::new(&path)) else { continue };
+            if !session.file_mgr()[file_info].file_info_ast.ast.is_built() {
+                FileInfo::prepare_ast(session, file_info);
+            }
+            let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+            let bytes = text.as_bytes();
+            for (offset, _) in text.match_indices(&id) {
+                let after = offset + id.len();
+                if (offset > 0 && is_word(bytes[offset - 1])) || (after < bytes.len() && is_word(bytes[after])) {
+                    continue;
+                }
+                let middle = session.file_mgr()[file_info].offset_to_position((offset + id.len() / 2) as u32, encoding);
+                let sources = match session.file_mgr()[file_info].file_info_ast.ast.kind() {
+                    AstKind::PythonAst => GotoUtils::get_symbols(session, GotoRequest::Definition, file_symbol, file_info, middle.line, middle.character),
+                    AstKind::XmlAst => GotoUtils::get_symbols_xml(session, file_symbol, file_info, middle.line, middle.character),
+                    AstKind::CsvAst => GotoUtils::get_symbols_csv(session, file_symbol, file_info, middle.line, middle.character),
+                    AstKind::Pending | AstKind::JsAst => continue,
+                };
+                let keys: Vec<SymbolKey> = sources.iter().filter_map(|source| match &source.source {
+                    GotoSourceType::SymbolKey(key) => Some(*key),
+                    GotoSourceType::Location { .. } => None,
+                }).collect();
+                let hit = !keys.is_empty() && keys.len() == sources.len()
+                    && keys.iter().all(|key| matches!(key, SymbolKey::Class(_)) && Self::model_name_of(session, *key).is_some_and(|name| name == model_name));
+                if hit {
+                    let file = &session.file_mgr()[file_info];
+                    result.push(Location {
+                        uri: FileMgr::pathname2uri(&path),
+                        range: Range {
+                            start: file.offset_to_position(offset as u32, encoding),
+                            end: file.offset_to_position(after as u32, encoding),
+                        },
+                    });
+                }
+            }
+        }
+        result
     }
 
     /// Usages of a field inside Python strings (domains, `related`, `depends`, `mapped`, ...). `references` follows

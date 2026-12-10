@@ -383,6 +383,24 @@ impl FeaturesUtils {
         }).collect()
     }
 
+    /// Field paths of the domains held by the values of `attrs` (Odoo 16 and before), written as
+    /// text: `{'invisible': [('state', '=', 'draft')]}`. Their byte ranges in `attrs`; empty when
+    /// the text is not a valid dict.
+    pub fn attrs_domain_spans(attrs: &str) -> Vec<std::ops::Range<usize>> {
+        let trimmed = attrs.trim_start();
+        let lead = attrs.len() - trimmed.len();
+        let Ok(parsed) = ruff_python_parser::parse_expression(trimmed.trim_end()) else {
+            return vec![];
+        };
+        let Expr::Dict(dict) = parsed.expr() else {
+            return vec![];
+        };
+        dict.iter_values().flat_map(FeaturesUtils::domain_field_literals).filter_map(|literal| {
+            let range = AstUtils::range_in_file(literal, 0, literal.value.to_str().len())?;
+            Some(lead + range.start().to_usize()..lead + range.end().to_usize())
+        }).collect()
+    }
+
     /// The `domain=` (or `ui_domain=`) of a field declaration.
     pub fn field_domain(call_expr: &ExprCall) -> Option<&Expr> {
         call_expr.arguments.keywords.iter().find_map(|keyword| match &keyword.arg {

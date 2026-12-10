@@ -271,3 +271,118 @@ fn test_domain_force_completion() {
     let items = probe.at(&mut session, "<odoo>\n<record id=\"a\" model=\"ir.rule\">\n<field name=\"domain_force\" eval=\"comp|\"/>\n</record>\n</odoo>\n");
     assert!(items.is_none_or(|items| !has(&items, "company_ids")), "an eval attribute is not the text of the field");
 }
+
+fn record_of(model: &str, inner: &str) -> String {
+    format!("<odoo>\n<record id=\"r\" model=\"{model}\">\n{inner}\n</record>\n</odoo>\n")
+}
+
+fn detail_of<'a>(items: &'a [CompletionItem], name: &str) -> Option<&'a str> {
+    items.iter().find(|item| item.label == name).and_then(|item| item.detail.as_deref())
+}
+
+const MODEL_ID: &str = "<field name=\"model_id\" ref=\"base.model_res_partner\"/>";
+
+/// 11e: variables of a server action, the fields of `record` (model of `model_id`), no variable
+/// of another context (AC1, AC2, AC5, AC10).
+#[test]
+fn test_server_action_code_completion() {
+    let (mut odoo, config) = common::setup_server(true);
+    let mut session = common::create_init_session(&mut odoo, config);
+    let mut probe = Probe::open(&mut session);
+
+    let items = probe.items(&mut session, &record_of("ir.actions.server", &format!("{MODEL_ID}\n<field name=\"code\">\nx = 1\nfor rec in |\n</field>")));
+    for name in ["uid", "user", "env", "model", "record", "records", "UserError", "log", "_logger", "Command", "float_compare", "timezone"] {
+        assert!(has(&items, name), "`{name}` missing, got {:?}", labels(&items));
+    }
+    assert_eq!(detail_of(&items, "user"), Some("res.users"));
+    for foreign in ["object", "company_ids", "context_today"] {
+        assert!(!has(&items, foreign), "`{foreign}` is not a server action variable");
+    }
+    // `json` and `payload` come with base_automation, which this workspace does not load
+    assert!(!has(&items, "json") && !has(&items, "payload"));
+    // A cron has the same context
+    let items = probe.items(&mut session, &record_of("ir.cron", &format!("{MODEL_ID}\n<field name=\"code\">rec|</field>")));
+    assert!(has(&items, "records") && has(&items, "record"));
+
+    // AC2: the model of `record` is the one of `model_id`, and the chain is followed
+    let items = probe.items(&mut session, &record_of("ir.actions.server", &format!("{MODEL_ID}\n<field name=\"code\">\nx = 1\ny = record.|\n</field>")));
+    assert!(has(&items, "parent_id") && has(&items, "email"), "got {:?}", labels(&items).len());
+    let items = probe.items(&mut session, &record_of("ir.actions.server", &format!("{MODEL_ID}\n<field name=\"code\">\nrecord.parent_id.company_id.|\n</field>")));
+    assert!(has(&items, "currency_id"), "company fields, got {:?}", labels(&items).len());
+
+    // AC5: no model for `record` (no `model_id`): variables only
+    let items = probe.at(&mut session, &record_of("ir.actions.server", "<field name=\"code\">record.|</field>"));
+    assert!(items.is_none_or(|items| !has(&items, "parent_id")));
+    let items = probe.items(&mut session, &record_of("ir.actions.server", "<field name=\"code\">rec|</field>"));
+    assert!(has(&items, "record") && has(&items, "records"));
+
+    // A quote or a comment on an earlier line does not stop the completion of a later line
+    let items = probe.items(&mut session, &record_of("ir.actions.server", &format!("{MODEL_ID}\n<field name=\"code\">\n# don't\nx = 'it'\nrecord.par|\n</field>")));
+    assert!(has(&items, "parent_id"));
+    let items = probe.at(&mut session, &record_of("ir.actions.server", "<field name=\"code\">x = 'rec|'</field>"));
+    assert!(items.is_none_or(|items| !has(&items, "record")), "inside a string");
+}
+
+/// 11b and 11d (AC1, AC2, AC5, AC7).
+#[test]
+fn test_automation_and_report_completion() {
+    let (mut odoo, config) = common::setup_server(true);
+    let mut session = common::create_init_session(&mut odoo, config);
+    let mut probe = Probe::open(&mut session);
+
+    let items = probe.items(&mut session, &record_of("base.automation", &format!("{MODEL_ID}\n<field name=\"filter_domain\">[('id', '=', |)]</field>")));
+    let mut names = labels(&items);
+    names.sort();
+    assert_eq!(names, vec!["False", "None", "True", "datetime", "dateutil", "model", "time", "uid", "user"]);
+    assert_eq!(detail_of(&items, "uid"), Some("int"));
+    let items = probe.items(&mut session, &record_of("base.automation", &format!("{MODEL_ID}\n<field name=\"filter_pre_domain\">[('id', '=', model.|)]</field>")));
+    assert!(has(&items, "parent_id"), "model of model_id");
+
+    // 11d: `object` and `time`, the model is the text of the field `model`
+    let report = |inner: &str| record_of("ir.actions.report", &format!("<field name=\"model\">res.partner</field>\n{inner}"));
+    let items = probe.items(&mut session, &report("<field name=\"print_report_name\">'a' + |</field>"));
+    let mut names = labels(&items);
+    names.sort();
+    assert_eq!(names, vec!["False", "None", "True", "object", "time"]);
+    let items = probe.items(&mut session, &report("<field name=\"attachment\">object.|</field>"));
+    assert!(has(&items, "parent_id") && has(&items, "email"));
+    let items = probe.items(&mut session, &report("<field name=\"print_report_name\">object.parent_id.|</field>"));
+    assert!(has(&items, "email") && has(&items, "child_ids"));
+    // `report_name` is a template name, never an expression
+    let items = probe.at(&mut session, &report("<field name=\"report_name\">obj|</field>"));
+    assert!(items.is_none_or(|items| !has(&items, "object")));
+    // The model is not written: no attributes, no crash
+    let items = probe.at(&mut session, &record_of("ir.actions.report", "<field name=\"print_report_name\">object.|</field>"));
+    assert!(items.is_none_or(|items| !has(&items, "email")));
+}
+
+/// 11a: only what is in `{{ }}` is an expression (AC1, AC2).
+#[test]
+fn test_mail_template_inline_completion() {
+    let (mut odoo, config) = common::setup_server(true);
+    let mut session = common::create_init_session(&mut odoo, config);
+    let mut probe = Probe::open(&mut session);
+    let mail = |inner: &str| record_of("mail.template", &format!("{MODEL_ID}\n{inner}"));
+
+    let items = probe.items(&mut session, &mail("<field name=\"subject\">Hello {{ obj| }}</field>"));
+    assert_eq!(detail_of(&items, "object"), Some("record"));
+    let items = probe.items(&mut session, &mail("<field name=\"subject\">{{ | }}</field>"));
+    for name in ["object", "user", "env", "ctx", "format_date", "format_amount", "is_html_empty", "slug"] {
+        assert!(has(&items, name), "`{name}` missing, got {:?}", labels(&items));
+    }
+    let items = probe.items(&mut session, &mail("<field name=\"email_to\">{{ object.parent_id.| }}</field>"));
+    assert!(has(&items, "email") && has(&items, "name"), "got {:?}", labels(&items).len());
+    // A second expression, after a first closed one
+    let items = probe.items(&mut session, &mail("<field name=\"subject\">{{ object.name }} and {{ object.|</field>"));
+    assert!(has(&items, "email"));
+
+    // Outside the braces, or after `}}`: plain text (the default value after `|||` is covered by
+    // the unit tests of `inline_expressions`, the caret of this probe is the character `|`)
+    for text in ["<field name=\"subject\">Hello obj|</field>", "<field name=\"subject\">{{ object.name }} obj|</field>"] {
+        let items = probe.at(&mut session, &mail(text));
+        assert!(items.is_none_or(|items| !has(&items, "object")), "{text}");
+    }
+    // `body_html` is QWeb, not an inline template
+    let items = probe.at(&mut session, &mail("<field name=\"body_html\">{{ obj| }}</field>"));
+    assert!(items.is_none_or(|items| !has(&items, "object")));
+}

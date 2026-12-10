@@ -1,0 +1,23 @@
+<odoo>
+    <record id="ren_mid_rule" model="ir.rule">
+        <field name="name">ren.mid rule</field>
+        <field name="model_id" ref="model_ren_mid"/>
+    </record>
+    <record id="ren_mid_rule_qualified" model="ir.rule">
+        <field name="name">ren.mid qualified</field>
+        <field name="model_id" ref="module_rename_model_id.model_ren_mid"/>
+    </record>
+    <record id="ren_mid_rule_partner" model="ir.rule">
+        <field name="name">partner rule</field>
+        <field name="model_id" ref="base.model_res_partner"/>
+    </record>
+    <record id="ren_mid_view" model="ir.ui.view">
+        <field name="name">ren.mid.form</field>
+        <field name="model">ren.mid</field>
+        <field name="arch" type="xml">
+            <form>
+                <field name="title"/>
+            </form>
+        </field>
+    </record>
+</odoo>

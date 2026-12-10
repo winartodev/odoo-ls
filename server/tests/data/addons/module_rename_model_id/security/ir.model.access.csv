@@ -1,0 +1,3 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_ren_mid,access_ren_mid,model_ren_mid,base.group_user,1,1,1,1
+access_ren_mid_q,access_ren_mid_q,module_rename_model_id.model_ren_mid,base.group_user,1,1,1,1

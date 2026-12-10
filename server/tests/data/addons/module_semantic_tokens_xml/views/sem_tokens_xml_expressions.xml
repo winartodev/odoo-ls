@@ -1,0 +1,74 @@
+<odoo>
+    <record id="sem_expr_view" model="ir.ui.view">
+        <field name="name">sem.tokens.domain.expr</field>
+        <field name="model">sem.tokens.domain</field>
+        <field name="arch" type="xml">
+            <form>
+                <field name="state" invisible="state == 'draft'"/>
+                <field name="bom_id" readonly="state != 'draft' or no_such_field"/>
+                <field name="other_id" invisible="[x for x in parent_id if x] or uid or context_today() or True"/>
+                <field name="linked_id" invisible="(lambda y: y)(state)"/>
+                <field name="path_id" invisible="bom_id &lt; 5 and state"/>
+                <field name="state" string="Étiquette ü" invisible="state == 'é' and bom_id"/>
+                <field name="state"
+                       readonly="state != 'draft'
+                                 and bom_id"/>
+                <field name="state" decoration-danger="state == 'x'" column_invisible="parent.state"/>
+                <field name="bom_id" context="{'default_state': state, 'k': parent_id.state}"/>
+                <field name="state" attrs="{'invisible': [('bom_id', '=', False)], 'readonly': [('parent_id.state', '=', 'x')]}"/>
+                <field name="linked_id">
+                    <list>
+                        <field name="state" invisible="state"/>
+                    </list>
+                </field>
+                <field name="state" invisible="state =="/>
+                <field name="parent_id" invisible="parent_id and bom_id"/>
+            </form>
+        </field>
+    </record>
+    <record id="sem_expr_view_ext" model="ir.ui.view">
+        <field name="name">sem.tokens.domain.expr.ext</field>
+        <field name="inherit_id" ref="sem_expr_view"/>
+        <field name="arch" type="xml">
+            <field name="state" position="attributes">
+                <attribute name="invisible">state == 'done' and no_such</attribute>
+            </field>
+            <xpath expr="//field[@name='bom_id']" position="attributes">
+                <attribute name="readonly"><![CDATA[bom_id < 5 and parent_id]]></attribute>
+            </xpath>
+            <field name="other_id" position="after">
+                <field name="linked_id" invisible="state"/>
+            </field>
+            <xpath expr="//field[@name='linked_id']/list" position="inside">
+                <field name="state" invisible="state"/>
+            </xpath>
+            <field name="path_id" position="attributes">
+                <attribute name="string">state</attribute>
+                <attribute name="invisible">state ==</attribute>
+            </field>
+        </field>
+    </record>
+    <record id="sem_expr_view_no_model" model="ir.ui.view">
+        <field name="name">sem.expr.no.model</field>
+        <field name="arch" type="xml">
+            <form>
+                <field name="state" invisible="state"/>
+            </form>
+        </field>
+    </record>
+    <record id="sem_expr_action" model="ir.actions.act_window">
+        <field name="name">Expr</field>
+        <field name="res_model">sem.tokens.domain</field>
+        <field name="domain">[('state', '=', 'draft'), ('other_id.other_name', '=', 1)]</field>
+    </record>
+    <record id="sem_expr_rule" model="ir.rule">
+        <field name="name">expr rule</field>
+        <field name="model_id" ref="model_sem_tokens_domain"/>
+        <field name="domain_force"><![CDATA[[('bom_id', '=', 1), ('parent_id.state', '!=', 'x')]]]></field>
+    </record>
+    <record id="sem_expr_rule_entity" model="ir.rule">
+        <field name="name">expr rule entity</field>
+        <field name="model_id" ref="model_sem_tokens_domain"/>
+        <field name="domain_force">[('state', '&lt;', 'é'), ('bom_id', '=', 1)]</field>
+    </record>
+</odoo>

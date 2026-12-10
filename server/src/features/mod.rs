@@ -25,6 +25,7 @@ pub mod references_csv;
 pub mod references_xml;
 pub mod rename;
 pub mod csv_ast_utils;
+pub mod csv_semantic_tokens;
 pub mod semantic_tokens;
 pub mod workspace_symbols;
 pub mod xml_ast_utils;

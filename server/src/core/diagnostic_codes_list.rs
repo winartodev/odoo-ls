@@ -623,8 +623,10 @@ OLS05076, DiagnosticSetting::Warning, "Duplicate declaration of field '{0}'. Onl
 OLS05077, DiagnosticSetting::Warning, "With t-inherit-mode:'extend', t-name is irrelevant and can be removed",
 /**
 * A Python expression stored in an XML file reads a name that its evaluation context does not
-* define, that is not a builtin of `safe_eval` and not bound by the expression itself. Today this
-* covers the `domain_force` of `ir.rule`, whose context is `user`, `company_ids` and `company_id`.
+* define, that is not a builtin of `safe_eval` and not bound by the expression itself. This covers
+* the `domain_force` of `ir.rule`, the `filter_domain` and `filter_pre_domain` of `base.automation`,
+* the `code` of `ir.actions.server` and `ir.cron`, the `print_report_name` and `attachment` of
+* `ir.actions.report`, and the `{{ }}` fields of `mail.template` (`subject`, `email_from`, ...).
 */
 OLS05078, DiagnosticSetting::Warning, "Name '{0}' is not defined in the evaluation context of '{1}'",
 /**

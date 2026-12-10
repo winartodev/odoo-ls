@@ -1,0 +1,71 @@
+<odoo>
+    <record id="auto_ok" model="base.automation">
+        <field name="name">EC automation ok</field>
+        <field name="model_id" ref="base.model_res_partner"/>
+        <field name="filter_domain">[('create_date', '&lt;', datetime.datetime.now()), ('user_id', '=', uid), ('id', 'in', user.ids)]</field>
+        <field name="filter_pre_domain">[('write_uid', '=', user.id), ('active', '=', model.search_count([]) > 0)]</field>
+    </record>
+    <record id="auto_bad" model="base.automation">
+        <field name="name">EC automation bad</field>
+        <field name="model_id" ref="base.model_res_partner"/>
+        <field name="filter_domain">[('id', '=', record.id)]</field>
+    </record>
+    <record id="server_ok" model="ir.actions.server">
+        <field name="name">EC server ok</field>
+        <field name="model_id" ref="base.model_res_partner"/>
+        <field name="state">code</field>
+        <field name="code">
+for rec in records:
+    partner = rec.parent_id or record
+    if payload:
+        env['res.partner'].create({'name': json.dumps(payload), 'uid': uid})
+    try:
+        log(str(float_compare(1.0, 2.0, precision_digits=2)))
+    except UserError as err:
+        _logger.info(err)
+total = sum(len(r.name) for r in records)
+def helper(x):
+    return x + total
+action = {'a': helper(1), 'b': [Command.create({}) for _ in range(2)]}
+        </field>
+    </record>
+    <record id="server_bad" model="ir.actions.server">
+        <field name="name">EC server bad</field>
+        <field name="model_id" ref="base.model_res_partner"/>
+        <field name="state">code</field>
+        <field name="code">
+partner = record.parent_id
+object.write({'name': partner.name})
+        </field>
+    </record>
+    <record id="cron_bad" model="ir.cron">
+        <field name="name">EC cron</field>
+        <field name="model_id" ref="base.model_res_partner"/>
+        <field name="code">model.unknown_helper(foo_cron)</field>
+    </record>
+    <record id="report_ok" model="ir.actions.report">
+        <field name="name">EC report</field>
+        <field name="model">res.partner</field>
+        <field name="report_name">module_eval_context.some_template_name</field>
+        <field name="print_report_name">'Partner - %s' % (object.name or time.strftime('%Y'))</field>
+        <field name="attachment">(object.name or 'x') + '.pdf'</field>
+    </record>
+    <record id="report_bad" model="ir.actions.report">
+        <field name="name">EC report bad</field>
+        <field name="model">res.partner</field>
+        <field name="print_report_name">'Partner - %s' % (record.name + user.name)</field>
+    </record>
+    <record id="mail_ok" model="mail.template">
+        <field name="name">EC mail ok</field>
+        <field name="model_id" ref="base.model_res_partner"/>
+        <field name="subject">Hello {{ object.name or 'there' }} from {{ user.company_id.name ||| nobody }}</field>
+        <field name="email_from">{{ (object.company_id.email or user.email) }}</field>
+        <field name="email_to">{{ format_addr((object.name, object.email)) }} plain text</field>
+    </record>
+    <record id="mail_bad" model="mail.template">
+        <field name="name">EC mail bad</field>
+        <field name="model_id" ref="base.model_res_partner"/>
+        <field name="subject">Free text with record and foo, then {{ record.name }}</field>
+        <field name="lang">{{ ctx.get('lang') or lng ||| en_US }}</field>
+    </record>
+</odoo>

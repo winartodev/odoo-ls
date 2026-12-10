@@ -11,6 +11,16 @@ use tracing::{info, level_filters::LevelFilter};
 use tracing_subscriber::FmtSubscriber;
 
 pub fn setup_server(with_odoo: bool) -> (SyncOdoo, ConfigEntry) {
+    let community_path = if with_odoo {
+        Some(env::var("COMMUNITY_PATH").expect("Please provide COMMUNITY_PATH environment variable with a valid path to your Odoo Community folder"))
+    } else {
+        None
+    };
+    setup_server_at(community_path)
+}
+
+/// Same as [`setup_server`] with the Odoo Community folder given, to test against another version.
+pub fn setup_server_at(community_path: Option<String>) -> (SyncOdoo, ConfigEntry) {
 
     let subscriber = FmtSubscriber::builder()
         .with_max_level(LevelFilter::INFO)
@@ -19,11 +29,6 @@ pub fn setup_server(with_odoo: bool) -> (SyncOdoo, ConfigEntry) {
         .finish();
     let _ = tracing::subscriber::set_global_default(subscriber);
 
-    let community_path = if with_odoo {
-        Some(env::var("COMMUNITY_PATH").expect("Please provide COMMUNITY_PATH environment variable with a valid path to your Odoo Community folder"))
-    } else {
-        None
-    };
     let mut server = SyncOdoo::new();
     server.load_odoo_addons = false;
 

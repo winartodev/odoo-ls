@@ -318,3 +318,54 @@ fn test_rename_model() {
     let err = rename(&mut session, &models_py, 4, 15, "ren.renamed").unwrap_err();
     assert!(err.contains("outside"), "unexpected message: {err}");
 }
+
+#[test]
+fn test_rename_model_updates_model_id() {
+    let (mut odoo, config) = setup_server(true);
+    let mut session = create_init_session(&mut odoo, config);
+    let addons = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join("addons");
+    let model_py = addons.join("module_rename_model_id/models/ren_mid.py").sanitize();
+
+    // AC2: `ren.mid` -> `ren.mid_two`. The generated id `model_ren_mid` becomes `model_ren_mid_two` in XML refs,
+    // CSV cells and `env.ref`, with or without a module prefix. `base.model_res_partner` is another model: untouched.
+    let changes = rename(&mut session, &model_py, 4, 15, "ren.mid_two").unwrap();
+    let rel = |file: &str| format!("module_rename_model_id/{file}");
+    let abs = |file: &str| addons.join(rel(file)).sanitize();
+    let mut want_model = vec![
+        (rel("models/ren_mid.py"), 4, col_of(&abs("models/ren_mid.py"), 4, "ren.mid", 0)),
+        (rel("data/rules.xml"), 15, col_of(&abs("data/rules.xml"), 15, "ren.mid", 0)),
+    ];
+    let mut want_id = vec![
+        (rel("models/ren_mid.py"), 10, col_of(&abs("models/ren_mid.py"), 10, "model_ren_mid", 0)),
+        (rel("data/rules.xml"), 3, col_of(&abs("data/rules.xml"), 3, "model_ren_mid", 0)),
+        (rel("data/rules.xml"), 7, col_of(&abs("data/rules.xml"), 7, "model_ren_mid", 0)),
+        (rel("security/ir.model.access.csv"), 1, col_of(&abs("security/ir.model.access.csv"), 1, "model_ren_mid", 0)),
+        (rel("security/ir.model.access.csv"), 2, col_of(&abs("security/ir.model.access.csv"), 2, "model_ren_mid", 0)),
+    ];
+    want_model.sort();
+    want_id.sort();
+    let mut got_model = vec![];
+    let mut got_id = vec![];
+    for (uri, edits) in changes.iter() {
+        let path = FileMgr::uri2pathname(uri);
+        let file = rel(uri.rsplit("module_rename_model_id/").next().unwrap());
+        for edit in edits {
+            // AC5: only exact old names are replaced
+            match text_at(&path, &edit.range).as_str() {
+                "ren.mid" => {
+                    assert_eq!(edit.new_text, "ren.mid_two");
+                    got_model.push((file.clone(), edit.range.start.line, edit.range.start.character));
+                },
+                "model_ren_mid" => {
+                    assert_eq!(edit.new_text, "model_ren_mid_two");
+                    got_id.push((file.clone(), edit.range.start.line, edit.range.start.character));
+                },
+                other => panic!("{uri}: unexpected replaced text {other:?}"),
+            }
+        }
+    }
+    got_model.sort();
+    got_id.sort();
+    assert_eq!(got_model, want_model);
+    assert_eq!(got_id, want_id);
+}

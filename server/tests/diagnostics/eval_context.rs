@@ -78,3 +78,52 @@ fn test_eval_ref_and_domain_force_diagnostics() {
         assert!(on_line(rules_diags, line, "OLS05078").is_empty(), "{pattern}: {rules_diags:?}");
     }
 }
+
+fn names_on(diagnostics: &[Diagnostic], file: &str, pattern: &str) -> Vec<String> {
+    let line = line_of(file, pattern);
+    let text = std::fs::read_to_string(file).unwrap();
+    let mut names = on_line(diagnostics, line, "OLS05078").into_iter().map(|d| {
+        let l = text.lines().nth(d.range.start.line as usize).unwrap();
+        l[d.range.start.character as usize..d.range.end.character as usize].to_string()
+    }).collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+/// 11a, 11b, 11d, 11e: AC3 (unknown names), AC4 (no false positive on valid texts), AC7, AC10.
+#[test]
+fn test_text_contexts_diagnostics() {
+    let (mut odoo, config) = setup_server(true);
+    let mut session = create_init_session(&mut odoo, config);
+    let file = addon_file("module_eval_context", "contexts.xml");
+    let diagnostics = get_diagnostics_for_paths(&mut session, std::slice::from_ref(&file));
+    let diags = diagnostics.get(&file).expect("contexts.xml was validated");
+    let none: Vec<String> = vec![];
+
+    // 11b: `record` is not a variable of an automation domain; datetime, uid, user, model are
+    assert!(names_on(diags, &file, "datetime.datetime.now()").is_empty(), "{diags:?}");
+    assert!(names_on(diags, &file, "model.search_count").is_empty());
+    assert_eq!(names_on(diags, &file, "('id', '=', record.id)"), vec!["record"]);
+
+    // 11e: a valid block of statements (loops, try, def, comprehension, payload, json) is clean
+    for pattern in ["for rec in records:", "rec.parent_id or record", "json.dumps", "except UserError", "total = sum", "return x + total", "action = {"] {
+        assert_eq!(names_on(diags, &file, pattern), none, "{pattern}: {diags:?}");
+    }
+    // `object` and `foo_cron` are not part of the context of a server action
+    assert_eq!(names_on(diags, &file, "object.write"), vec!["object"]);
+    assert_eq!(names_on(diags, &file, "foo_cron"), vec!["foo_cron"]);
+    assert_eq!(names_on(diags, &file, "partner = record.parent_id"), none);
+
+    // 11d: `object` and `time` only; `report_name` is a template name, never evaluated
+    assert_eq!(names_on(diags, &file, "Partner - %s' % (object.name"), none);
+    assert_eq!(names_on(diags, &file, "(object.name or 'x')"), none);
+    assert_eq!(names_on(diags, &file, "record.name + user.name"), vec!["record", "user"]);
+    assert_eq!(names_on(diags, &file, "some_template_name"), none);
+
+    // 11a: only what is inside `{{ }}`, up to `|||`; the default value is plain text
+    assert_eq!(names_on(diags, &file, "Hello {{ object.name"), none);
+    assert_eq!(names_on(diags, &file, "format_addr((object.name"), none);
+    assert_eq!(names_on(diags, &file, "(object.company_id.email or user.email)"), none);
+    assert_eq!(names_on(diags, &file, "Free text with record"), vec!["record"]);
+    assert_eq!(names_on(diags, &file, "ctx.get('lang')"), vec!["lng"]);
+}

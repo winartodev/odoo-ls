@@ -20,7 +20,7 @@ use crate::core::symbols::ModuleSymbol;
 use crate::core::symbols::storage::SymbolTable;
 use crate::core::symbols::storage::xml::xml_field_symbol::XmlFieldName;
 use crate::core::symbols::symbol_keys::{ModuleKey, SourceFileKey, SymbolKey, VariableKey, XmlId};
-use crate::core::xml_eval_context;
+use crate::core::xml_eval_context::{self, ModelSource};
 use crate::features::features_utils::FeaturesUtils;
 use crate::features::xml_expr_completion::{self, ExprWant};
 use crate::features::xml_view_inherit;
@@ -639,8 +639,8 @@ fn text_request(session: &mut SessionInfo, current: ModuleKey, text: &str, offse
     if let Some(expr) = xml_expr_completion::complete_text(session, text, offset, run_start, model, field_name) {
         let want = match expr.want {
             ExprWant::Variables(names) => Want::Variables(names),
-            ExprWant::Fields { model, chain } => {
-                let mut model = model;
+            ExprWant::Fields { source, chain } => {
+                let mut model = expr_model(session, record, source)?;
                 for field in &chain {
                     model = comodel_name(session, current, &model, field)?;
                 }
@@ -667,6 +667,23 @@ fn text_request(session: &mut SessionInfo, current: ModuleKey, text: &str, offse
         range,
         prefix,
     })
+}
+
+/// The model a variable of an expression holds, written in the record that holds the expression.
+fn expr_model(session: &mut SessionInfo, record: &Elem, source: ModelSource) -> Option<String> {
+    match source {
+        ModelSource::None => None,
+        ModelSource::Fixed(model) => Some(model.to_string()),
+        ModelSource::Text(field) => Some(record.field(field)?.text.trim().to_string()).filter(|model| !model.is_empty()),
+        ModelSource::Ref(field) => {
+            // `base.model_res_partner`: `res_partner` is `res.partner` once the dots are written as `_`
+            let xml_id = record.field(field)?.reference.as_deref()?;
+            let suffix = xml_id.rsplit('.').next()?.strip_prefix("model_")?;
+            session.model_mgr().iter_models()
+                .map(|(name, _)| name.to_string())
+                .find(|name| name.len() == suffix.len() && name.replace('.', "_") == suffix)
+        },
+    }
 }
 
 /// The id of a record as the XML ids of its module spell it: with the module.

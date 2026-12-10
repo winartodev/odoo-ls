@@ -230,6 +230,9 @@ impl ConfigEntry {
     pub fn is_semantic_tokens_xml_disabled(&self) -> bool {
         self.as_bool(ConfigKey::DisableSemanticTokensXml)
     }
+    pub fn is_semantic_tokens_csv_disabled(&self) -> bool {
+        self.as_bool(ConfigKey::DisableSemanticTokensCsv)
+    }
 }
 
 /// Whether the change between two resolved configs requires a server restart:

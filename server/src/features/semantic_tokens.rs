@@ -1,13 +1,15 @@
 //! LSP semantic tokens
 
-use lsp_types::{Range, SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens, SemanticTokensLegend};
+use lsp_types::{Position, Range, SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens, SemanticTokensLegend};
 use ruff_python_ast::visitor::{walk_expr, walk_parameter, walk_stmt, Visitor};
 use ruff_python_ast::{Decorator, Expr, ExprStringLiteral, Parameter, Stmt};
+use ruff_source_file::{OneIndexed, PositionEncoding};
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::core::evaluation::{Evaluation, EvaluationSymbolPtr, ExprOrIdent};
 use crate::core::file_mgr::FileInfoKey;
 use crate::core::symbols::storage::SymbolTable;
+use crate::core::text_document::TextDocument;
 use crate::core::symbols::symbol_keys::{SourceFileKey, SymbolKey};
 use crate::features::ast_utils::{AstUtils, StringContext};
 use crate::features::features_utils::{FeaturesUtils, SegmentPick, StringResolution};
@@ -149,7 +151,16 @@ impl SemanticTokensFeature {
             }
         }
 
-        Self::encode(raw)
+        Self::encode_file(session, file_info, raw)
+    }
+
+    /// Merge and delta-encode the raw tokens of a file, measuring its lines in the session encoding.
+    pub fn encode_file(session: &SessionInfo, file_info: FileInfoKey, raw: Vec<(Range, u32, u32)>) -> SemanticTokens {
+        let encoding = session.sync_odoo.encoding;
+        match session.file_mgr()[file_info].file_info_ast.text_document.as_ref() {
+            Some(text_document) => Self::encode(raw, &|line| line_length(text_document, line, encoding)),
+            None => Self::encode(raw, &|_| None),
+        }
     }
 
     /// JavaScript/TypeScript semantic tokens: template-name tokens (in-house, works without
@@ -187,7 +198,7 @@ impl SemanticTokensFeature {
             }
         }
 
-        Self::encode(raw)
+        Self::encode_file(session, file_info, raw)
     }
 
     /// `type` tokens for `static template = "module.name"` strings. A template *reference*
@@ -206,17 +217,20 @@ impl SemanticTokensFeature {
             .collect()
     }
 
-    /// Sort raw tokens by (line, char) and delta-encode into the flat LSP form.
-    pub fn encode(mut raw: Vec<(Range, u32, u32)>) -> SemanticTokens {
-        raw.sort_by_key(|(range, _, _)| (range.start.line, range.start.character));
+    /// Merge raw tokens (all of the same priority, the last one added wins a tie) and delta-encode
+    /// them into the flat LSP form. `line_len` gives the length of a line in the session
+    /// encoding, to split multi-line tokens.
+    pub fn encode(raw: Vec<(Range, u32, u32)>, line_len: &dyn Fn(u32) -> Option<u32>) -> SemanticTokens {
+        Self::encode_prioritized(raw.into_iter().map(|(range, token_type, modifiers)| (range, token_type, modifiers, 0)).collect(), line_len)
+    }
+
+    /// Like `encode`, with a priority per token: on the same range the higher priority wins
+    /// (resolved meaning over lexical one).
+    pub fn encode_prioritized(raw: Vec<(Range, u32, u32, u8)>, line_len: &dyn Fn(u32) -> Option<u32>) -> SemanticTokens {
         let mut data: Vec<SemanticToken> = Vec::with_capacity(raw.len());
         let mut prev_line: u32 = 0;
         let mut prev_start: u32 = 0;
-        for (range, token_type, token_modifiers_bitset) in raw {
-            // Identifiers are single-line; defensively skip anything multi-line.
-            if range.start.line != range.end.line {
-                continue;
-            }
+        for (range, token_type, token_modifiers_bitset) in Self::merge_tokens(raw, line_len) {
             let delta_line = range.start.line - prev_line;
             let delta_start = if delta_line == 0 {
                 range.start.character - prev_start
@@ -235,6 +249,108 @@ impl SemanticTokensFeature {
         }
         SemanticTokens { result_id: None, data }
     }
+
+    /// Turn the tokens of every source into sorted, single-line, non-overlapping tokens.
+    /// - A multi-line token is split per line (`line_len` is the length of a line in the session
+    ///   encoding, without its line ending); a line it cannot measure ends the token.
+    /// - Where tokens overlap, a token nested in another one wins over it, the rest of the outer one
+    ///   stays on both sides. Same range: higher priority, then the last added. Partial overlap:
+    ///   the token starting last wins.
+    /// - Empty tokens are dropped.
+    pub fn merge_tokens(raw: Vec<(Range, u32, u32, u8)>, line_len: &dyn Fn(u32) -> Option<u32>) -> Vec<(Range, u32, u32)> {
+        // One piece per line: (line, start, end, priority, order of addition, type, modifiers)
+        let mut pieces: Vec<(u32, u32, u32, u8, usize, u32, u32)> = Vec::with_capacity(raw.len());
+        for (order, (range, token_type, modifiers, priority)) in raw.into_iter().enumerate() {
+            let (start, end) = (range.start, range.end);
+            if (end.line, end.character) <= (start.line, start.character) {
+                continue;
+            }
+            if start.line == end.line {
+                pieces.push((start.line, start.character, end.character, priority, order, token_type, modifiers));
+                continue;
+            }
+            for line in start.line..=end.line {
+                let from = if line == start.line { start.character } else { 0 };
+                let to = if line == end.line {
+                    end.character
+                } else {
+                    match line_len(line) {
+                        Some(len) => len,
+                        None => break,
+                    }
+                };
+                if from < to {
+                    pieces.push((line, from, to, priority, order, token_type, modifiers));
+                }
+            }
+        }
+        // By position, then wider first, so that the last of the pieces covering a point is the winner
+        pieces.sort_by_key(|&(line, start, end, priority, order, _, _)| (line, start, std::cmp::Reverse(end), priority, order));
+
+        let mut merged: Vec<(Range, u32, u32)> = Vec::with_capacity(pieces.len());
+        let mut index = 0;
+        while index < pieces.len() {
+            // A cluster is a run of pieces of the same line that overlap each other
+            let line = pieces[index].0;
+            let mut cluster_end = pieces[index].2;
+            let mut next = index + 1;
+            while next < pieces.len() && pieces[next].0 == line && pieces[next].1 < cluster_end {
+                cluster_end = cluster_end.max(pieces[next].2);
+                next += 1;
+            }
+            let mut push = |start: u32, end: u32, token_type: u32, modifiers: u32| {
+                merged.push((Range::new(Position::new(line, start), Position::new(line, end)), token_type, modifiers));
+            };
+            if next == index + 1 {
+                let (_, start, end, _, _, token_type, modifiers) = pieces[index];
+                push(start, end, token_type, modifiers);
+            } else {
+                // Every elementary interval between two boundaries belongs to one piece: the winner
+                let cluster = &pieces[index..next];
+                let mut bounds: Vec<u32> = cluster.iter().flat_map(|piece| [piece.1, piece.2]).collect();
+                bounds.sort_unstable();
+                bounds.dedup();
+                // (start, end, position in the cluster of the winner) of the run being built
+                let mut run: Option<(u32, u32, usize)> = None;
+                for window in bounds.windows(2) {
+                    let (from, to) = (window[0], window[1]);
+                    let winner = cluster.iter().rposition(|piece| piece.1 <= from && to <= piece.2);
+                    run = match (run, winner) {
+                        (Some((start, _, current)), Some(winner)) if current == winner => Some((start, to, current)),
+                        (previous, winner) => {
+                            if let Some((start, end, current)) = previous {
+                                push(start, end, cluster[current].5, cluster[current].6);
+                            }
+                            winner.map(|winner| (from, to, winner))
+                        }
+                    };
+                }
+                if let Some((start, end, current)) = run {
+                    push(start, end, cluster[current].5, cluster[current].6);
+                }
+            }
+            index = next;
+        }
+        merged
+    }
+}
+
+/// Length of the `line` (0-based) of `text_document` in `encoding`, without its line ending.
+/// `None` past the end of the document.
+pub fn line_length(text_document: &TextDocument, line: u32, encoding: PositionEncoding) -> Option<u32> {
+    let index = text_document.index();
+    let contents = text_document.contents();
+    if line as usize >= index.line_count() {
+        return None;
+    }
+    let line = OneIndexed::from_zero_indexed(line as usize);
+    let text = &contents[index.line_start(line, contents).to_usize()..index.line_end(line, contents).to_usize()];
+    let text = text.strip_suffix("\r\n").or_else(|| text.strip_suffix('\n')).or_else(|| text.strip_suffix('\r')).unwrap_or(text);
+    Some(match encoding {
+        PositionEncoding::Utf8 => text.len(),
+        PositionEncoding::Utf16 => text.encode_utf16().count(),
+        PositionEncoding::Utf32 => text.chars().count(),
+    } as u32)
 }
 
 /// Monotone UTF-16 code-unit offset → byte offset converter. tsserver reports semantic

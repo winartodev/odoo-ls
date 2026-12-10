@@ -37,6 +37,7 @@ use crate::features::hover::HoverFeature;
 use crate::progress_reporter::ProgressReporterPercentage;
 use crate::threads::{send_notification_via, SessionInfo, ThreadMessage, TsServerDiagnostics};
 use crate::features::semantic_tokens::SemanticTokensFeature;
+use crate::features::csv_semantic_tokens::CsvSemanticTokens;
 use crate::features::xml_semantic_tokens::XmlSemanticTokens;
 use crate::weak_collections::{WeakMap, WeakSet};
 use crate::utils::{HashMap, is_dir_cs, is_file_cs};
@@ -1681,7 +1682,7 @@ impl Odoo {
         let path = match params.text_document.uri.scheme().map(|scheme| scheme.to_lowercase()) {
             Some(schema) if schema == "file" => {
                 let uri = params.text_document.uri.as_str();
-                if [".py", ".js", ".ts", ".xml"].iter().all(|&ext| !uri.ends_with(ext) ) {
+                if [".py", ".js", ".ts", ".xml", ".csv"].iter().all(|&ext| !uri.ends_with(ext) ) {
                     return Ok(None);
                 }
                 match params.text_document.uri.to_file_path() {
@@ -1729,6 +1730,15 @@ impl Odoo {
                         let odoo_tokens = XmlSemanticTokens::tokens(session, file_symbol, file_info);
                         if let Some(tokens) = owl_virtual::semantic_tokens_xml(session, file_info, odoo_tokens) {
                             return Ok(Some(SemanticTokensResult::Tokens(tokens)));
+                        }
+                    },
+                    AstKind::CsvAst => {
+                        if session.sync_odoo.config.is_semantic_tokens_csv_disabled() {
+                            return Ok(None);
+                        }
+                        let odoo_tokens = CsvSemanticTokens::tokens(session, file_symbol, file_info);
+                        if !odoo_tokens.is_empty() {
+                            return Ok(Some(SemanticTokensResult::Tokens(SemanticTokensFeature::encode_file(session, file_info, odoo_tokens))));
                         }
                     },
                     _ => {}

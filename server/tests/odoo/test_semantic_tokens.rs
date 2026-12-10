@@ -2,12 +2,14 @@ use std::fs;
 use std::path::Path;
 
 use lsp_types::{
-    PartialResultParams, SemanticTokenModifier, SemanticTokenType, SemanticTokensParams,
+    PartialResultParams, Position, Range, SemanticTokenModifier, SemanticTokenType, SemanticTokensParams,
     SemanticTokensResult, TextDocumentIdentifier, WorkDoneProgressParams,
 };
 use odoo_ls_server::core::file_mgr::FileMgr;
 use odoo_ls_server::core::odoo::Odoo;
-use odoo_ls_server::features::semantic_tokens::SemanticTokensFeature;
+use odoo_ls_server::core::text_document::TextDocument;
+use odoo_ls_server::features::semantic_tokens::{line_length, SemanticTokensFeature};
+use ruff_source_file::PositionEncoding;
 use odoo_ls_server::threads::SessionInfo;
 use odoo_ls_server::utils::PathSanitizer;
 
@@ -76,6 +78,7 @@ fn test_semantic_tokens_xml_and_domain() {
     let views = TokenFile::load(&mut session, &module.join("views").join("sem_tokens_xml_views.xml").sanitize());
     let audit = TokenFile::load(&mut session, &module.join("models").join("sem_tokens_audit.py").sanitize());
     let audit_views = TokenFile::load(&mut session, &module.join("views").join("sem_tokens_xml_audit.xml").sanitize());
+    let expressions = TokenFile::load(&mut session, &module.join("views").join("sem_tokens_xml_expressions.xml").sanitize());
     // Loaded as a client would after a keystroke: the document is not valid XML
     let broken = module.join("views").join("sem_tokens_xml_broken.xml").sanitize();
 
@@ -94,6 +97,7 @@ fn test_semantic_tokens_xml_and_domain() {
     check_xml_button_tokens(&audit_views);
     check_xml_groups_tokens(&audit_views);
     check_xml_format_and_eval_ref_tokens(&audit_views);
+    check_xml_expression_tokens(&expressions);
 }
 
 /// A domain of a relational field written as a tuple, a concatenation, in `ui_domain=` or as a
@@ -159,6 +163,72 @@ fn check_names_without_resolution_stay_plain(audit: &TokenFile) {
     check(audit, 30, "'title'", None);
     check(audit, 31, "'title'", None);
     check(audit, 34, "'title'", None);
+}
+
+/// PRD-25 tahap B: the names of the fields in the modifiers and the context of a view arch, in the
+/// text of `<attribute>` of an inheriting view and in the domains held by the text of a record.
+fn check_xml_expression_tokens(views: &TokenFile) {
+    let field = odoo_type("odooField");
+    let f = || Some((field.clone(), &[][..]));
+    // AC5: only the name of the field
+    check_nth(views, 7, "state", 2, f());
+    check(views, 7, "'draft'", None);
+    check(views, 7, "==", None);
+    // AC6
+    check(views, 8, "state", f());
+    check(views, 8, "no_such_field", None);
+    // AC7: bound names and the variables of the context
+    check(views, 9, "parent_id", f());
+    check(views, 9, "x for x", None);
+    check(views, 9, "uid", None);
+    check(views, 9, "context_today", None);
+    check(views, 9, "True", None);
+    check(views, 10, "state", f());
+    check(views, 10, "lambda y: y", None);
+    // AC9: an entity before the name, accents, a value on several lines
+    check(views, 11, "bom_id", f());
+    check(views, 11, "state", f());
+    check_nth(views, 12, "state", 2, f());
+    check(views, 12, "bom_id", f());
+    check(views, 14, "state", f());
+    check(views, 15, "bom_id", f());
+    check_nth(views, 16, "state", 2, f());
+    check(views, 16, "parent.state", None);
+    // The context: values are read, keys, strings and what follows a dot are not
+    check_nth(views, 17, "state", 1, None);
+    check_nth(views, 17, "state", 2, f());
+    check_nth(views, 17, "state", 3, None);
+    check(views, 17, "parent_id", f());
+    // `attrs` (Odoo 16 and before): the field paths of its domains
+    check(views, 18, "bom_id", f());
+    check(views, 18, "parent_id", f());
+    check_nth(views, 18, "state", 2, f());
+    // AC11-like: the sub-view of a field has another model
+    check_nth(views, 21, "state", 2, None);
+    // AC10: half typed expression, the rest of the file keeps its tokens
+    check_nth(views, 24, "state", 2, None);
+    check_nth(views, 25, "parent_id", 2, f());
+    check(views, 25, "bom_id", f());
+    // AC8: `<attribute>` of a view that inherits the model of its parent, with and without CDATA
+    check(views, 34, "state", f());
+    check(views, 34, "no_such", None);
+    check(views, 37, "bom_id", f());
+    check(views, 37, "parent_id", f());
+    check(views, 40, "state", f());
+    check_nth(views, 43, "state", 2, None);
+    check(views, 46, "state", None);
+    check(views, 47, "state", None);
+    // AC11: a view with no model, own or inherited
+    check_nth(views, 55, "state", 2, None);
+    // AC8: domains in the text of records, with entities, CDATA and accents
+    check(views, 62, "state", f());
+    check(views, 62, "other_id", f());
+    check(views, 62, "other_name", f());
+    check(views, 67, "bom_id", f());
+    check(views, 67, "parent_id", f());
+    check(views, 67, "state", f());
+    check(views, 72, "state", f());
+    check(views, 72, "bom_id", f());
 }
 
 /// `<button name>` of a view is a method of the model of the view, unless the button runs an
@@ -614,6 +684,228 @@ fn locate_nth(file: &TokenFile, line: u32, needle: &str, occurrence: Option<usiz
             .unwrap_or_else(|| panic!("{}:{line}: `{needle}` must appear {n} times on `{text}`", file.path)),
     };
     (line_index, text[..byte_index].encode_utf16().count() as u32)
+}
+
+/// The semantic tokens of a file, none when the server answers nothing for it.
+fn semantic_token_data(session: &mut SessionInfo, path: &str) -> Vec<lsp_types::SemanticToken> {
+    let params = SemanticTokensParams {
+        text_document: TextDocumentIdentifier { uri: FileMgr::pathname2uri(path) },
+        work_done_progress_params: WorkDoneProgressParams::default(),
+        partial_result_params: PartialResultParams::default(),
+    };
+    match Odoo::handle_semantic_tokens(session, params) {
+        Ok(None) => vec![],
+        Ok(Some(SemanticTokensResult::Tokens(tokens))) => tokens.data,
+        other => panic!("unexpected result for {path}: {other:?}"),
+    }
+}
+
+/// PRD-25 AC13 (tahap D), Odoo 19: `ir.access` does not exist, so `ir.access.csv` has no token;
+/// neither has `ir.model.access.csv`, which has no `domain` column.
+#[test]
+fn test_ir_access_csv_has_no_token_before_odoo_20() {
+    let (mut odoo, config) = setup_server(true);
+    let mut session = create_init_session(&mut odoo, config);
+    let security = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join("addons").join("module_semantic_tokens_csv").join("security");
+    assert!(session.sync_odoo.version < (20, 0), "this test needs a workspace older than Odoo 20, got {}", session.sync_odoo.version);
+    assert!(semantic_token_data(&mut session, &security.join("ir.access.csv").sanitize()).is_empty());
+    assert!(semantic_token_data(&mut session, &security.join("ir.model.access.csv").sanitize()).is_empty());
+}
+
+/// PRD-25 AC13 and AC14 (tahap D), Odoo 20: the field paths of the `domain` column are coloured
+/// against the model of the `model_id` of the row; a row without a usable model, an invalid domain
+/// or broken quoting gives nothing and leaves the other rows alone. Needs an Odoo 20 checkout:
+/// `COMMUNITY_PATH_20=/path/to/odoo-20.0 cargo test --test odoo ir_access_csv`.
+#[test]
+fn test_ir_access_csv_tokens_on_odoo_20() {
+    let Ok(odoo_20) = std::env::var("COMMUNITY_PATH_20") else {
+        eprintln!("COMMUNITY_PATH_20 is not set: skipping the Odoo 20 half of the ir.access.csv tokens");
+        return;
+    };
+    let (mut odoo, config) = crate::common::setup_server_at(Some(odoo_20));
+    let mut session = create_init_session(&mut odoo, config);
+    assert!(session.sync_odoo.version >= (20, 0), "COMMUNITY_PATH_20 must be an Odoo 20, got {}", session.sync_odoo.version);
+    let security = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join("addons").join("module_semantic_tokens_csv").join("security");
+    let access = TokenFile::load(&mut session, &security.join("ir.access.csv").sanitize());
+    let field = odoo_type("odooField");
+    let f = || Some((field.clone(), &[][..]));
+    check_nth(&access, 2, "state", 3, f());
+    check(&access, 2, "parent_id", f());
+    check_nth(&access, 2, "state", 4, f());
+    check_nth(&access, 2, "state", 1, None);
+    check(&access, 3, "bom_id", f());
+    check(&access, 4, "state", None);
+    check(&access, 5, "state", None);
+    check(&access, 6, "state", None);
+    check(&access, 7, "other_id", f());
+    check(&access, 7, "other_name", f());
+    check(&access, 8, "bom_id", f());
+    // Only the `domain` column: the model of the row and its other cells are left alone
+    check(&access, 2, "sem.tokens.domain", None);
+    assert!(semantic_token_data(&mut session, &security.join("ir.model.access.csv").sanitize()).is_empty());
+}
+
+/// PRD-25 AC12 (tahap C): `t-call` is coloured exactly where Definition can jump. Definition
+/// follows `t-call` to the declared `t-name` of a template (`js_templates`), and that is already
+/// coloured by `owl_virtual::semantic_tokens_xml` as a `type`. It does not follow a `t-call` to a
+/// backend `<template id>` (an xml id), so that one gets no token until Definition does.
+#[test]
+fn test_t_call_tokens_follow_definition() {
+    let (mut odoo, config) = setup_server(true);
+    let mut session = create_init_session(&mut odoo, config);
+    let addons = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join("addons");
+
+    let ext = TokenFile::load(&mut session, &addons.join("module_owl").join("static").join("src").join("greeting").join("greeting_ext.xml").sanitize());
+    check(&ext, 4, "module_owl.Greeting", Some((SemanticTokenType::TYPE, &[])));
+
+    let backend = addons.join("module_templates_b").join("data").join("backend_templates.xml").sanitize();
+    let params = SemanticTokensParams {
+        text_document: TextDocumentIdentifier { uri: FileMgr::pathname2uri(&backend) },
+        work_done_progress_params: WorkDoneProgressParams::default(),
+        partial_result_params: PartialResultParams::default(),
+    };
+    match Odoo::handle_semantic_tokens(&mut session, params) {
+        Ok(None) => {}
+        Ok(Some(SemanticTokensResult::Tokens(tokens))) => assert!(tokens.data.is_empty(), "no t-call of {backend} may be coloured, got {:?}", tokens.data),
+        other => panic!("unexpected result for {backend}: {other:?}"),
+    }
+    // The second `t-call` names a template that exists (`module_templates_a.backend_template_a`)
+    let symbol = odoo_ls_server::core::odoo::SyncOdoo::get_symbol_of_opened_file(&mut session, Path::new(&backend)).expect("file symbol");
+    let info = session.file_mgr().get_file_info(&backend).expect("file info");
+    let text = fs::read_to_string(&backend).unwrap();
+    let character = text.lines().nth(5).unwrap().find("module_templates_a").unwrap() as u32 + 2;
+    assert!(crate::common::get_definition_locs(&mut session, symbol, info, 5, character).is_empty(), "Definition does not follow a t-call to a backend template yet");
+}
+
+fn raw_range(line: u32, start: u32, end: u32) -> Range {
+    Range::new(Position::new(line, start), Position::new(line, end))
+}
+
+/// What `merge_tokens` returns as `(line, start, end, type)`, for short assertions.
+fn merged(raw: Vec<(Range, u32, u32, u8)>, line_len: &dyn Fn(u32) -> Option<u32>) -> Vec<(u32, u32, u32, u32)> {
+    SemanticTokensFeature::merge_tokens(raw, line_len).into_iter().map(|(range, typ, _)| {
+        assert_eq!(range.start.line, range.end.line, "a merged token must be on one line");
+        (range.start.line, range.start.character, range.end.character, typ)
+    }).collect()
+}
+
+/// PRD-25 AC1: tokens that do not overlap give the same delta-encoded data as before the merge.
+#[test]
+fn merge_keeps_tokens_without_overlap() {
+    let raw = vec![
+        (raw_range(2, 4, 9), 7, 1),
+        (raw_range(0, 10, 12), 17, 0),
+        (raw_range(0, 0, 3), 16, 0),
+        (raw_range(2, 9, 12), 17, 0),
+    ];
+    let tokens = SemanticTokensFeature::encode(raw, &|_| None);
+    let data: Vec<(u32, u32, u32, u32, u32)> = tokens.data.iter()
+        .map(|t| (t.delta_line, t.delta_start, t.length, t.token_type, t.token_modifiers_bitset)).collect();
+    assert_eq!(data, vec![(0, 0, 3, 16, 0), (0, 10, 2, 17, 0), (2, 4, 5, 7, 1), (0, 5, 3, 17, 0)]);
+}
+
+/// PRD-25 AC2: a nested token wins over what it covers, the outer one stays on both sides.
+#[test]
+fn merge_nested_token_wins_and_outer_remains_around() {
+    let raw = vec![(raw_range(0, 0, 10), 14, 0, 0), (raw_range(0, 3, 6), 17, 0, 0)];
+    assert_eq!(merged(raw, &|_| None), vec![(0, 0, 3, 14), (0, 3, 6, 17), (0, 6, 10, 14)]);
+    // The inner token wins even when it has a lower priority, and when it touches an edge
+    let raw = vec![(raw_range(0, 0, 10), 14, 0, 5), (raw_range(0, 0, 4), 17, 0, 0)];
+    assert_eq!(merged(raw, &|_| None), vec![(0, 0, 4, 17), (0, 4, 10, 14)]);
+    // Two levels of nesting, and the result never overlaps
+    let raw = vec![(raw_range(0, 0, 20), 1, 0, 0), (raw_range(0, 2, 12), 2, 0, 0), (raw_range(0, 5, 7), 3, 0, 0)];
+    assert_eq!(merged(raw, &|_| None), vec![(0, 0, 2, 1), (0, 2, 5, 2), (0, 5, 7, 3), (0, 7, 12, 2), (0, 12, 20, 1)]);
+}
+
+/// PRD-25 AC3: same range, the higher priority wins; same priority, the last added wins.
+#[test]
+fn merge_same_range_uses_priority_then_order() {
+    let raw = vec![(raw_range(1, 2, 6), 7, 0, 1), (raw_range(1, 2, 6), 13, 0, 0)];
+    assert_eq!(merged(raw, &|_| None), vec![(1, 2, 6, 7)]);
+    let raw = vec![(raw_range(1, 2, 6), 13, 0, 0), (raw_range(1, 2, 6), 7, 0, 1)];
+    assert_eq!(merged(raw, &|_| None), vec![(1, 2, 6, 7)]);
+    let raw = vec![(raw_range(1, 2, 6), 7, 0, 1), (raw_range(1, 2, 6), 13, 0, 1)];
+    assert_eq!(merged(raw, &|_| None), vec![(1, 2, 6, 13)]);
+}
+
+/// Partially overlapping tokens never overlap in the result; empty and inverted ones are dropped.
+#[test]
+fn merge_partial_overlap_and_empty_tokens() {
+    let raw = vec![(raw_range(0, 0, 6), 1, 0, 0), (raw_range(0, 4, 10), 2, 0, 0), (raw_range(0, 3, 3), 3, 0, 0)];
+    assert_eq!(merged(raw, &|_| None), vec![(0, 0, 4, 1), (0, 4, 10, 2)]);
+    let inverted = Range::new(Position::new(0, 5), Position::new(0, 2));
+    assert!(merged(vec![(inverted, 1, 0, 0)], &|_| None).is_empty());
+}
+
+/// PRD-25 AC4: a multi-line token is split per line, measured in the session encoding.
+#[test]
+fn merge_splits_multiline_tokens_per_line_in_each_encoding() {
+    // Line 1 holds an accented letter (2 bytes, 1 unit) and an emoji (4 bytes, 2 UTF-16 units, 1 UTF-32)
+    let text = "ab\n\u{e9}x\u{1F600}y\r\nlast\n";
+    let document = TextDocument::new(text.to_string(), 0);
+    let token = |end_character| vec![(Range::new(Position::new(0, 1), Position::new(2, end_character)), 17, 0, 0)];
+    let cases = [
+        (PositionEncoding::Utf16, 5, 4),
+        (PositionEncoding::Utf8, 8, 4),
+        (PositionEncoding::Utf32, 4, 4),
+    ];
+    for (encoding, line_one_len, last_end) in cases {
+        let line_len = |line| line_length(&document, line, encoding);
+        assert_eq!(line_len(1), Some(line_one_len), "{encoding:?}");
+        assert_eq!(merged(token(last_end), &line_len),
+            vec![(0, 1, 2, 17), (1, 0, line_one_len, 17), (2, 0, last_end, 17)], "{encoding:?}");
+    }
+    let line_len = |line| line_length(&document, line, PositionEncoding::Utf16);
+    assert_eq!(line_len(2), Some(4));
+    assert_eq!(line_len(9), None);
+    // A nested token cuts one of the pieces only
+    let raw = vec![(Range::new(Position::new(0, 1), Position::new(2, 4)), 14, 0, 0), (raw_range(1, 1, 2), 17, 0, 0)];
+    assert_eq!(merged(raw, &line_len), vec![(0, 1, 2, 14), (1, 0, 1, 14), (1, 1, 2, 17), (1, 2, 5, 14), (2, 0, 4, 14)]);
+    // A line that cannot be measured ends the token
+    let raw = vec![(Range::new(Position::new(0, 1), Position::new(40, 4)), 14, 0, 0)];
+    assert_eq!(merged(raw, &line_len).len(), 3);
+}
+
+/// AC19: time of `semanticTokens/full` on the biggest XML views of the Odoo under `COMMUNITY_PATH`.
+/// Slow, so run it by hand: `cargo test --release --test odoo real_odoo_xml_semantic_tokens_timing -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn real_odoo_xml_semantic_tokens_timing() {
+    use odoo_ls_server::core::config::ConfigKey;
+
+    let community = std::path::PathBuf::from(std::env::var("COMMUNITY_PATH").expect("COMMUNITY_PATH"));
+    let addons = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("semantic_tokens_real_addons");
+    fs::create_dir_all(&addons).unwrap();
+    let files = [("account", "views/account_move_views.xml"), ("website_sale", "views/templates.xml")];
+    for (module, _) in files {
+        let link = addons.join(module);
+        if !link.exists() {
+            std::os::unix::fs::symlink(community.join("addons").join(module), &link).unwrap();
+        }
+    }
+    let (mut odoo, mut config) = setup_server(true);
+    odoo.load_odoo_addons = true;
+    config.set_string_list(ConfigKey::AddonsPaths, [addons.sanitize()]);
+    let mut session = create_init_session(&mut odoo, config);
+    for (module, file) in files {
+        let path = community.join("addons").join(module).join(file).sanitize();
+        let params = || SemanticTokensParams {
+            text_document: TextDocumentIdentifier { uri: FileMgr::pathname2uri(&path) },
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+        };
+        // The first request builds the file; the next ones are the steady state of an editor
+        for run in 0..4 {
+            let start = std::time::Instant::now();
+            let result = Odoo::handle_semantic_tokens(&mut session, params());
+            let elapsed = start.elapsed();
+            let count = match result {
+                Ok(Some(SemanticTokensResult::Tokens(tokens))) => tokens.data.len(),
+                other => panic!("expected semantic tokens for {path}, got {other:?}"),
+            };
+            println!("TIMING {module}/{file} run {run}: {elapsed:?}, {count} tokens");
+        }
+    }
 }
 
 fn describe(tokens: &[&Tok]) -> String {

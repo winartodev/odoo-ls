@@ -8,5 +8,6 @@
     'data': [
         'views/sem_tokens_xml_views.xml',
         'views/sem_tokens_xml_audit.xml',
+        'views/sem_tokens_xml_expressions.xml',
     ],
 }

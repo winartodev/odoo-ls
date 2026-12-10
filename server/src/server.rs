@@ -185,7 +185,7 @@ impl Server {
                     // tsserver auto-import items only carry their `import … from "…";` edit
                     // after a `completionEntryDetails` round trip, issued on resolve.
                     resolve_provider: Some(true),
-                    trigger_characters: Some(vec![S!("."), S!(","), S!("'"), S!("\""), S!("(")]),
+                    trigger_characters: Some(vec![S!("."), S!(","), S!("'"), S!("\""), S!("("), S!("/"), S!("@")]),
                     ..CompletionOptions::default()
                 }),
                 implementation_provider: Some(ImplementationProviderCapability::Simple(true)),

@@ -111,14 +111,22 @@ impl XmlAstUtils {
         if decoded != attr.value() {
             return vec![];
         }
+        let spans = FeaturesUtils::domain_field_spans(&decoded);
+        XmlAstUtils::field_path_segments(session, &decoded, &offsets, value_range.start, spans, base, from_module)
+    }
+
+    /// The field symbols of each segment of the field paths at `spans` (byte ranges in `decoded`),
+    /// with the byte range of the segment in the source. `offsets` maps `decoded` to the source,
+    /// which starts at `source_start` (see `XmlSemanticTokens::decode_attribute`).
+    pub(crate) fn field_path_segments(session: &mut SessionInfo, decoded: &str, offsets: &[usize], source_start: usize, spans: Vec<Range<usize>>, base: SymbolKey, from_module: Option<ModuleKey>) -> Vec<(Range<usize>, Vec<SymbolKey>)> {
         let mut results = vec![];
-        for span in FeaturesUtils::domain_field_spans(&decoded) {
+        for span in spans {
             let path = &decoded[span.clone()];
             for (segment, symbols) in FeaturesUtils::resolve_field_path(session, base, from_module, path) {
                 let (start, end) = (span.start + segment.start, span.start + segment.end);
                 // Entities in the middle of a segment have no 1:1 source range
                 if offsets[end] - offsets[start] == end - start {
-                    results.push((value_range.start + offsets[start]..value_range.start + offsets[end], symbols));
+                    results.push((source_start + offsets[start]..source_start + offsets[end], symbols));
                 }
             }
         }
