@@ -1,8 +1,10 @@
 pub mod ast_utils;
 pub mod auto_import;
+pub mod code_lens;
 pub mod completion;
 pub mod completion_xml;
 pub mod xml_expr_completion;
+pub mod xml_expr_navigation;
 pub mod config_param;
 pub mod context_key;
 pub mod decimal_precision;
@@ -31,6 +33,7 @@ pub mod workspace_symbols;
 pub mod xml_ast_utils;
 pub mod xml_semantic_tokens;
 pub mod xml_view_inherit;
+pub mod xml_view_modifiers;
 pub mod owl_xml_utils;
 pub mod owl_component_utils;
 pub mod tsserver_completion;

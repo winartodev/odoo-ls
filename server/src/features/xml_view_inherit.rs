@@ -459,6 +459,59 @@ pub struct ParentChain {
     pub sure: bool,
 }
 
+impl ArchTree {
+    /// Whether what is put at `node` is read against another model than the one of the view: the
+    /// node is below a `<field>` or a `<groupby>` (the sub-view of a field), or in the `<header>`
+    /// of a list. `inside` is whether the content goes inside `node` rather than around it.
+    fn in_sub_view(&self, node: usize, inside: bool) -> bool {
+        let mut parents = vec![None; self.nodes.len()];
+        for (index, candidate) in self.nodes.iter().enumerate() {
+            for &child in &candidate.children {
+                parents[child] = Some(index);
+            }
+        }
+        let own_context = |index: usize| match self.nodes[index].tag.as_str() {
+            "field" | "groupby" => true,
+            "header" => parents[index].is_some_and(|parent| matches!(self.nodes[parent].tag.as_str(), "list" | "tree")),
+            _ => false,
+        };
+        if inside && own_context(node) {
+            return true;
+        }
+        let mut current = parents[node];
+        while let Some(index) = current {
+            if own_context(index) {
+                return true;
+            }
+            current = parents[index];
+        }
+        false
+    }
+}
+
+impl ParentChain {
+    /// Whether the nodes `expr` designates in the views of the chain exist, and none of them is
+    /// where the fields read are the ones of another model than the view's (see `in_sub_view`).
+    /// `position` is the one of the locator: content goes inside the node when it is `inside` or absent.
+    pub fn locates_in_view_model(&self, expr: &str, position: Option<&str>) -> bool {
+        if !self.sure {
+            return false;
+        }
+        let Some(xpath) = XPath::parse(expr) else { return false };
+        let inside = matches!(position, None | Some("inside"));
+        let mut found = false;
+        for view in &self.views {
+            for node in xpath.eval(&view.tree) {
+                found = true;
+                if view.tree.in_sub_view(node, inside) {
+                    return false;
+                }
+            }
+        }
+        found
+    }
+}
+
 fn file_text(session: &SessionInfo, file: SourceFileKey) -> Option<String> {
     let path = session.st().file_path(file);
     if let Some(info) = session.file_mgr().get_file_info(path)

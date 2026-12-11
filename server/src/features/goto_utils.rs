@@ -162,7 +162,7 @@ impl GotoUtils {
     /// Methods named like `function` that it overrides: same-named functions on the classes
     /// after its class in the model resolution order (the targets of `super()`), closest
     /// override first. Empty when `function` is not a method or nothing is overridden.
-    fn overridden_methods(session: &mut SessionInfo, function: SymbolKey) -> Vec<SymbolKey> {
+    pub(crate) fn overridden_methods(session: &mut SessionInfo, function: SymbolKey) -> Vec<SymbolKey> {
         let Some(SymbolKey::Class(class)) = session.st().parent(function) else {
             return vec![];
         };

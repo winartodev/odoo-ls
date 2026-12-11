@@ -4,6 +4,7 @@ mod common;
 mod self_propagation_tests;
 mod test_arch_eval_hooks;
 mod test_auto_import;
+mod test_code_lens;
 mod test_completion;
 mod test_completion_xml;
 mod test_config_param;

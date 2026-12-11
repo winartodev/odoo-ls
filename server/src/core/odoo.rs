@@ -24,6 +24,7 @@ use crate::features::owl_virtual;
 use crate::fifo_ptr_weak_hash_set::FifoWeakHashSet;
 use crate::lsp_types_custom::{ConfigDiagnosticAction, ConfigDiagnosticMessage, ConfigDiagnosticMessageLevel};
 use crate::odoo_version::OdooVersion;
+use crate::features::code_lens::CodeLensFeature;
 use crate::features::document_symbols::DocumentSymbolFeature;
 use crate::features::references::{ReferenceFeature, ReferenceTarget};
 use crate::features::rename::RenameFeature;
@@ -199,6 +200,8 @@ pub struct SyncOdoo {
     pub need_rebuild: bool, //if true, the next process_rebuilds will drop everything and rebuild everything
     pub import_cache: Option<ImportCache>,
     pub capabilities: lsp_types::ClientCapabilities,
+    /// Whether `textDocument/codeLens` was dynamically registered with the client (only done when the `code_lens` setting is on)
+    pub code_lens_registered: bool,
     pub encoding: PositionEncoding,
     pub opened_files: Vec<String>,
     pub validate_opened_only: bool, // if true, VALIDATION (the source of diagnostics) only runs for opened workspace files. Set by the LSP server, never by the CLI
@@ -264,6 +267,7 @@ impl SyncOdoo {
             need_rebuild: false,
             import_cache: None,
             capabilities: lsp_types::ClientCapabilities::default(),
+            code_lens_registered: false,
             encoding: PositionEncoding::Utf16,
             opened_files: vec![],
             validate_opened_only: false,
@@ -1504,6 +1508,9 @@ impl Odoo {
                     return;
                 }
                 session.update_delay_thread_delay_duration(config.auto_refresh_delay());
+                if config.is_code_lens_enabled() {
+                    Odoo::register_code_lens(session);
+                }
                 SyncOdoo::init(session, config);
                 session.log_message(MessageType::LOG, format!("End building database in {} seconds. {} detected modules.",
                     (std::time::Instant::now() - start).as_secs(),
@@ -1522,6 +1529,56 @@ impl Odoo {
                 error!(e);
             }
         }
+    }
+
+    /// Code lens is an opt-in setting read from the config, which is only known after the
+    /// `initialize` response: the capability is registered dynamically, and only if the client
+    /// supports it. Without the setting (or without dynamic registration) it is never advertised.
+    fn register_code_lens(session: &mut SessionInfo) {
+        if session.sync_odoo.code_lens_registered {
+            return;
+        }
+        let dynamic = session.sync_odoo.capabilities.text_document.as_ref()
+            .and_then(|text_document| text_document.code_lens.as_ref())
+            .and_then(|code_lens| code_lens.dynamic_registration)
+            .unwrap_or(false);
+        if !dynamic {
+            warn!("code_lens is enabled but the client does not support dynamic registration of textDocument/codeLens");
+            return;
+        }
+        let params = RegistrationParams {
+            registrations: vec![Registration {
+                id: "textDocument/codeLens".to_string(),
+                method: "textDocument/codeLens".to_string(),
+                register_options: Some(serde_json::to_value(CodeLensOptions {
+                    resolve_provider: Some(false),
+                }).unwrap()),
+            }],
+        };
+        match session.send_request::<RegistrationParams, ()>(RegisterCapability::METHOD, params) {
+            Ok(_) => session.sync_odoo.code_lens_registered = true,
+            Err(e) => warn!("Code lens registration went wrong: {:?}", e),
+        }
+    }
+
+    pub fn handle_code_lens(session: &mut SessionInfo, params: CodeLensParams) -> Result<Option<Vec<CodeLens>>, ResponseError> {
+        if session.sync_odoo.state_init == InitState::NOT_READY || !session.sync_odoo.config.is_code_lens_enabled() {
+            return Ok(None);
+        }
+        let uri = params.text_document.uri;
+        if !uri.as_str().ends_with(".py") || uri.scheme().is_none_or(|scheme| !scheme.as_str().eq_ignore_ascii_case("file")) {
+            return Ok(None);
+        }
+        let Ok(path) = uri.to_file_path().map(|path| path.sanitize()) else {
+            return Ok(None);
+        };
+        let Some(file_info) = session.file_mgr().get_file_info(&path) else {
+            return Ok(None);
+        };
+        let Some(file_symbol) = SyncOdoo::get_symbol_of_opened_file(session, Path::new(&path)) else {
+            return Ok(None);
+        };
+        Ok(Some(CodeLensFeature::get_lenses(session, file_symbol, file_info)))
     }
 
     pub fn register_capabilities(session: &mut SessionInfo) {

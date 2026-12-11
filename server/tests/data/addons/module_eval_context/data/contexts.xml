@@ -68,4 +68,25 @@ object.write({'name': partner.name})
         <field name="subject">Free text with record and foo, then {{ record.name }}</field>
         <field name="lang">{{ ctx.get('lang') or lng ||| en_US }}</field>
     </record>
+    <record id="nav_server" model="ir.actions.server">
+        <field name="name">EC navigation</field>
+        <field name="model_id" ref="base.model_res_partner"/>
+        <field name="state">code</field>
+        <field name="code">
+x = 'record.skipped_in_string'
+nav = record.parent_id.name
+who = user.login
+        </field>
+    </record>
+    <record id="nav_report" model="ir.actions.report">
+        <field name="name">EC navigation report</field>
+        <field name="model">res.partner</field>
+        <field name="print_report_name">object.parent_id.email</field>
+    </record>
+    <record id="nav_mail" model="mail.template">
+        <field name="name">EC navigation mail</field>
+        <field name="model_id" ref="base.model_res_partner"/>
+        <field name="subject">Plain parent_id then {{ object.parent_id.name }}</field>
+        <field name="body_html" type="html"><div><t t-foreach="object.child_ids" t-as="child"><t t-out="child.name"/></t><t t-out="object.parent_id.email"/></div></field>
+    </record>
 </odoo>

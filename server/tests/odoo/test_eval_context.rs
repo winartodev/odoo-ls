@@ -385,4 +385,159 @@ fn test_mail_template_inline_completion() {
     // `body_html` is QWeb, not an inline template
     let items = probe.at(&mut session, &mail("<field name=\"body_html\">{{ obj| }}</field>"));
     assert!(items.is_none_or(|items| !has(&items, "object")));
+
+    // The QWeb attributes of `body_html`: the variables of the rendering, `object` and its fields
+    let body = |inner: &str| mail(&format!("<field name=\"body_html\" type=\"html\"><div>{inner}</div></field>"));
+    let items = probe.items(&mut session, &body("<t t-out=\"obj|\"/>"));
+    assert_eq!(detail_of(&items, "object"), Some("record"));
+    let items = probe.items(&mut session, &body("<t t-if=\"|\"/>"));
+    for name in ["object", "user", "env", "ctx", "format_amount", "is_html_empty"] {
+        assert!(has(&items, name), "`{name}` missing, got {:?}", labels(&items).len());
+    }
+    let items = probe.items(&mut session, &body("<span t-att-title=\"object.parent_id.|\"/>"));
+    assert!(has(&items, "email") && has(&items, "name"), "got {:?}", labels(&items).len());
+    // The variables of an enclosing `t-foreach`, with their suffixed names
+    let items = probe.items(&mut session, &body("<t t-foreach=\"object.child_ids\" t-as=\"line\"><t t-out=\"li|\"/></t>"));
+    let mut names = labels(&items);
+    names.sort();
+    assert_eq!(names, vec!["line", "line_even", "line_first", "line_index", "line_last", "line_odd", "line_parity", "line_size", "line_value"]);
+    // A string literal, an attribute that is not an expression, and another model: nothing
+    let items = probe.at(&mut session, &body("<t t-out=\"'obj|'\"/>"));
+    assert!(items.is_none_or(|items| !has(&items, "object")), "inside a string");
+    let items = probe.at(&mut session, &body("<t t-attf-class=\"obj|\"/>"));
+    assert!(items.is_none_or(|items| !has(&items, "object")), "t-attf is a format string");
+    let items = probe.items(&mut session, &record_of("mail.template", "<field name=\"body_html\" type=\"html\"><t t-out=\"obj|\"/></field>"));
+    assert!(has(&items, "object"), "without model_id the variable stays");
+    let items = probe.at(&mut session, &record_of("ir.ui.view", "<field name=\"description\" type=\"html\"><t t-out=\"obj|\"/></field>"));
+    assert!(items.is_none_or(|items| !has(&items, "object")), "not a mail template");
+}
+
+fn hover(session: &mut SessionInfo, path: &Path, line: u32, character: u32) -> Option<String> {
+    let path = path.sanitize();
+    let file_symbol = SyncOdoo::get_symbol_of_opened_file(session, Path::new(&path)).expect("file symbol");
+    let file_info = session.file_mgr().get_file_info(&path).expect("file info");
+    common::get_hover_xml_markdown(session, file_symbol, file_info, line, character)
+}
+
+fn in_python_file(found: &[(String, u32)], file: &str) -> bool {
+    found.iter().any(|(uri, _)| uri.ends_with(&format!("/{file}")))
+}
+
+/// AC2: definition and hover on the attributes of the variables of a text context and on the
+/// names of a modifier follow the fields, and nothing is found where there is no field.
+#[test]
+fn test_expression_definition_and_hover() {
+    let (mut odoo, config) = common::setup_server(true);
+    let mut session = common::create_init_session(&mut odoo, config);
+    let contexts = data_file(MAIN, "contexts.xml");
+    let views = data_file(MAIN, "views.xml");
+
+    // `record.parent_id.name` of a server action: the model of `record` is the one of `model_id`
+    let (line, col) = position(&contexts, "nav = record.parent_id.name", "parent_id", 2);
+    let defs = definitions(&mut session, &contexts, line, col);
+    assert!(in_python_file(&defs, "res_partner.py"), "parent_id: got {defs:?}");
+    assert!(hover(&mut session, &contexts, line, col).is_some_and(|text| text.contains("parent_id")), "hover on parent_id");
+    // The next segment is a field of the comodel; its definition is the `name` of res.partner too
+    let (line, col) = position(&contexts, "nav = record.parent_id.name", ".name", 2);
+    let defs = definitions(&mut session, &contexts, line, col);
+    assert!(in_python_file(&defs, "res_partner.py"), "name: got {defs:?}");
+    // The variable itself and a quoted name are not fields
+    let (line, col) = position(&contexts, "nav = record.parent_id.name", "record", 2);
+    assert!(definitions(&mut session, &contexts, line, col).is_empty(), "the variable");
+    let (line, col) = position(&contexts, "record.skipped_in_string", "skipped", 2);
+    assert!(definitions(&mut session, &contexts, line, col).is_empty(), "inside a string");
+
+    // `object` of a report is the record of `model`; `user` is a res.users
+    let (line, col) = position(&contexts, "object.parent_id.email", "email", 2);
+    assert!(in_python_file(&definitions(&mut session, &contexts, line, col), "res_partner.py"), "report object");
+    let (line, col) = position(&contexts, "who = user.login", "login", 2);
+    assert!(in_python_file(&definitions(&mut session, &contexts, line, col), "res_users.py"), "report user");
+
+    // Only the part between the braces of a mail template is an expression
+    let (line, col) = position(&contexts, "Plain parent_id then", "parent_id", 2);
+    assert!(definitions(&mut session, &contexts, line, col).is_empty(), "plain text of a template");
+    let (line, col) = position(&contexts, "{{ object.parent_id.name }}", "object.parent_id", 9);
+    assert!(in_python_file(&definitions(&mut session, &contexts, line, col), "res_partner.py"), "inside {{ }}");
+
+    // The QWeb of `body_html`: `object` is the record of `model_id`; a name bound by `t-as` is not
+    let (line, col) = position(&contexts, "t-out=\"object.parent_id.email\"", "email", 2);
+    assert!(in_python_file(&definitions(&mut session, &contexts, line, col), "res_partner.py"), "body_html object");
+    let (line, col) = position(&contexts, "t-out=\"object.parent_id.email\"", "child.name", 8);
+    assert!(definitions(&mut session, &contexts, line, col).is_empty(), "variable of t-as");
+
+    // The modifiers of a view: fields of the model of the view, chains, and the sub-view of a field
+    let (line, col) = position(&views, "nme or comment", "comment", 2);
+    let defs = definitions(&mut session, &views, line, col);
+    assert!(in_python_file(&defs, "res_groups.py"), "modifier field: got {defs:?}");
+    assert!(hover(&mut session, &views, line, col).is_some_and(|text| text.contains("comment")), "hover on a modifier field");
+    let (line, col) = position(&views, "not user_ids.login", "login", 2);
+    assert!(in_python_file(&definitions(&mut session, &views, line, col), "res_users.py"), "chain in a modifier");
+    let (line, col) = position(&views, "nme or comment", "nme", 1);
+    assert!(definitions(&mut session, &views, line, col).is_empty(), "unknown name");
+    let (line, col) = position(&views, "parent.comment or active_id", "comment", 2);
+    assert!(definitions(&mut session, &views, line, col).is_empty(), "sub-view: another model");
+    let (line, col) = position(&views, "<attribute name=\"readonly\">share and uid", "share", 2);
+    assert!(in_python_file(&definitions(&mut session, &views, line, col), "res_groups.py"), "<attribute> of an inheriting view");
+}
+
+fn view(model: &str, arch: &str) -> String {
+    record_of("ir.ui.view", &format!("<field name=\"model\">{model}</field>\n<field name=\"arch\" type=\"xml\">\n{arch}\n</field>"))
+}
+
+/// 11f: the fields of the model of the view and the variables of a modifier (AC1, AC2, AC5).
+#[test]
+fn test_view_modifier_completion() {
+    let (mut odoo, config) = common::setup_server(true);
+    let mut session = common::create_init_session(&mut odoo, config);
+    let mut probe = Probe::open(&mut session);
+
+    // Fields of the model of the view, and the variables of the context of a view
+    let items = probe.items(&mut session, &view("res.groups", "<form><field name=\"name\" invisible=\"|\"/></form>"));
+    for name in ["name", "comment", "share", "uid", "context", "context_today", "allowed_company_ids", "current_company_id", "today", "now", "relativedelta", "True", "False", "None"] {
+        assert!(has(&items, name), "`{name}` missing, got {:?}", labels(&items).len());
+    }
+    // `parent` only in the sub-view of a field; AC1: nothing of another context
+    for foreign in ["parent", "record", "object", "user", "company_ids", "active_id", "lang", "tz", "self"] {
+        assert!(!has(&items, foreign), "`{foreign}` is not offered in a modifier of a form");
+    }
+    assert_eq!(detail_of(&items, "name"), Some("Char"));
+
+    // The word is narrowed by the prefix, and the other modifiers and the decorations work the same
+    for attr in ["readonly", "required", "column_invisible", "decoration-danger"] {
+        let items = probe.items(&mut session, &view("res.groups", &format!("<list><field name=\"name\" {attr}=\"sequence &gt; 1 and comm|\"/></list>")));
+        assert_eq!(labels(&items), vec!["comment"], "{attr}");
+    }
+    let items = probe.items(&mut session, &view("res.groups", "<form><field name=\"name\" invisible=\"current_|\"/></form>"));
+    assert_eq!(labels(&items), vec!["current_company_id", "current_date"]);
+
+    // AC2: attributes of a field, followed down the relations
+    let items = probe.items(&mut session, &view("res.groups", "<form><field name=\"name\" invisible=\"user_ids.|\"/></form>"));
+    assert!(has(&items, "login") && has(&items, "partner_id"), "got {:?}", labels(&items).len());
+    let items = probe.items(&mut session, &view("res.groups", "<form><field name=\"name\" invisible=\"user_ids.partner_id.|\"/></form>"));
+    assert!(has(&items, "email") && !has(&items, "login"), "got {:?}", labels(&items).len());
+
+    // `parent` is the record of the view around the sub-view of a field
+    let nested = |attr: &str| view("res.groups", &format!("<form><field name=\"model_access\"><list><field name=\"name\" invisible=\"{attr}\"/></list></field></form>"));
+    let items = probe.items(&mut session, &nested("|"));
+    assert!(has(&items, "parent") && has(&items, "perm_read"), "the sub-view reads ir.model.access, got {:?}", labels(&items).len());
+    assert!(!has(&items, "comment"), "a field of res.groups is not one of the sub-view");
+    let items = probe.items(&mut session, &nested("parent.|"));
+    assert!(has(&items, "comment") && has(&items, "share") && !has(&items, "perm_read"), "got {:?}", labels(&items).len());
+    let items = probe.items(&mut session, &nested("parent.user_ids.|"));
+    assert!(has(&items, "login"));
+    // `self` exists in a search view only
+    let items = probe.items(&mut session, &view("res.groups", "<search><filter name=\"f\" invisible=\"|\"/></search>"));
+    assert!(has(&items, "self"));
+
+    // Inside a string literal or on an attribute that is not a modifier: no variable
+    let items = probe.at(&mut session, &view("res.groups", "<form><field name=\"name\" invisible=\"name == 'comm|'\"/></form>"));
+    assert!(items.is_none_or(|items| !has(&items, "comment")), "inside a string");
+    let items = probe.at(&mut session, &view("res.groups", "<form><field name=\"name\" string=\"comm|\"/></form>"));
+    assert!(items.is_none_or(|items| !has(&items, "comment")), "string is not an expression");
+
+    // AC5: the model is unknown, the variables remain
+    let items = probe.items(&mut session, &view("no.such.model", "<form><field name=\"name\" invisible=\"|\"/></form>"));
+    assert!(has(&items, "uid") && has(&items, "context_today") && !has(&items, "comment"));
+    let items = probe.at(&mut session, &view("no.such.model", "<form><field name=\"name\" invisible=\"user_ids.|\"/></form>"));
+    assert!(items.is_none_or(|items| !has(&items, "login")));
 }

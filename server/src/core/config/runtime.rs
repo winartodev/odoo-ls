@@ -233,6 +233,9 @@ impl ConfigEntry {
     pub fn is_semantic_tokens_csv_disabled(&self) -> bool {
         self.as_bool(ConfigKey::DisableSemanticTokensCsv)
     }
+    pub fn is_code_lens_enabled(&self) -> bool {
+        self.as_bool(ConfigKey::CodeLens)
+    }
 }
 
 /// Whether the change between two resolved configs requires a server restart:

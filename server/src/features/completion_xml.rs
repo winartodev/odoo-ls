@@ -24,6 +24,7 @@ use crate::core::xml_eval_context::{self, ModelSource};
 use crate::features::features_utils::FeaturesUtils;
 use crate::features::xml_expr_completion::{self, ExprWant};
 use crate::features::xml_view_inherit;
+use crate::features::xml_view_modifiers;
 use crate::threads::SessionInfo;
 
 /// Most items an answer holds. Core and enterprise hold tens of thousands of XML ids: the typed
@@ -95,6 +96,8 @@ enum Want {
     Selection { model: String, field: String },
     /// Names of the evaluation context of a Python expression, as `(name, type)`
     Variables(Vec<(String, String)>),
+    /// A name in a modifier: the variables of the view, and the fields of the model of the view
+    ViewNames { model: String, names: Vec<(String, String)> },
 }
 
 /// Which records an XML id attribute accepts.
@@ -149,6 +152,11 @@ impl XmlCompletionFeature {
             Want::DomainValue { model, chain, field } => (domain_value_items(session, current, model, chain, field, &request.prefix), false),
             Want::Selection { model, field } => (selection_items(session, current, model, field, &request.prefix), false),
             Want::Variables(names) => (variable_items(names, &request.prefix), false),
+            Want::ViewNames { model, names } => {
+                let mut items = variable_items(names, &request.prefix);
+                items.extend(field_items(session, current, model, &request.prefix));
+                (items, false)
+            },
         };
         if items.is_empty() {
             return None;
@@ -435,6 +443,9 @@ fn attr_request(session: &mut SessionInfo, current: ModuleKey, text: &str, offse
     let whole = start..end;
     let value = tag.attr(attr).unwrap_or_default();
     let in_arch = arch_index(ancestors).is_some();
+    if xml_eval_context::is_qweb_expression_attribute(attr) && let Some(request) = qweb_request(session, current, text, offset, ancestors, start) {
+        return Some(request);
+    }
     if tag.name == "xpath" && attr == "expr" {
         return xpath_request(session, current, text, offset, ancestors, start, end);
     }
@@ -507,6 +518,9 @@ fn attr_request(session: &mut SessionInfo, current: ModuleKey, text: &str, offse
             None => None,
         };
     }
+    if in_arch && xml_view_modifiers::is_modifier_attribute(attr) {
+        return modifier_request(session, current, text, offset, ancestors, start, end);
+    }
     if in_arch && matches!((tag.name.as_str(), attr), ("filter", "domain") | ("field", "domain" | "filter_domain")) {
         return domain_request(session, current, text, offset, ancestors, tag, attr, start, end);
     }
@@ -547,6 +561,73 @@ fn attr_request(session: &mut SessionInfo, current: ModuleKey, text: &str, offse
         }
     }
     None
+}
+
+/// The completion of a name in a QWeb attribute (`t-out`, `t-if`...) of the `body_html` of a mail
+/// template: the variables of the rendering, the ones bound by the `t-foreach` around the caret,
+/// and the fields of `object` (the model of `model_id`) followed down the relations.
+fn qweb_request(session: &mut SessionInfo, current: ModuleKey, text: &str, offset: usize, ancestors: &[Elem], start: usize) -> Option<Request> {
+    let field = ancestors.iter().position(|elem| elem.name == "field" && elem.attr("name") == Some("body_html"))?;
+    let record = ancestors[..field].last().filter(|record| record.name == "record" && record.attr("model") == Some("mail.template"))?;
+    if xml_expr_completion::in_string(text.get(start..offset)?) {
+        return None;
+    }
+    let (range, prefix, chain) = xml_expr_completion::word_at(text, start, offset)?;
+    let context = xml_eval_context::qweb_context();
+    if chain.is_empty() {
+        let mut names = xml_eval_context::offered_variables(session, context).map(|variable| (variable.name.to_string(), variable.detail.to_string())).collect::<Vec<_>>();
+        names.extend(["True", "False", "None"].map(|name| (name.to_string(), String::new())));
+        // `t-foreach="..." t-as="x"` binds `x` and the `x_index`, `x_first`... next to it
+        for var in ancestors.iter().filter_map(|elem| elem.attr("t-as")) {
+            for suffix in ["", "_value", "_index", "_size", "_first", "_last", "_odd", "_even", "_parity"] {
+                names.push((format!("{var}{suffix}"), String::new()));
+            }
+        }
+        return Some(Request { want: Want::Variables(names), range, prefix });
+    }
+    let base = context.variables.iter().find(|variable| variable.name == chain[0])?;
+    let mut model = expr_model(session, record, base.model)?;
+    for field in &chain[1..] {
+        model = comodel_name(session, current, &model, field)?;
+    }
+    Some(Request { want: Want::Field { model }, range, prefix })
+}
+
+/// The completion of a name in a modifier (`invisible`, `readonly`, `required`, `column_invisible`,
+/// `decoration-*`) of a view arch: the variables of the view and the fields of its model, or the
+/// fields of the record a chain (`partner_id.`, `parent.`) leads to. `parent` is the model around
+/// the sub-view of a field.
+fn modifier_request(session: &mut SessionInfo, current: ModuleKey, text: &str, offset: usize, ancestors: &[Elem], start: usize, _end: usize) -> Option<Request> {
+    if xml_expr_completion::in_string(text.get(start..offset)?) {
+        return None;
+    }
+    let (range, prefix, mut chain) = xml_expr_completion::word_at(text, start, offset)?;
+    let stack = arch_model_stack(session, current, ancestors);
+    if chain.is_empty() {
+        let mut names = xml_eval_context::VIEW_CONTEXT_VARIABLES.iter().map(|(name, detail)| (name.to_string(), detail.to_string())).collect::<Vec<_>>();
+        names.extend(["True", "False", "None"].map(|name| (name.to_string(), String::new())));
+        if ancestors.iter().any(|elem| elem.name == "search") {
+            names.push(("self".to_string(), "record".to_string()));
+        }
+        if stack.as_ref().is_some_and(|stack| stack.len() > 1) {
+            names.push(("parent".to_string(), "record".to_string()));
+        }
+        let want = match stack.and_then(|mut stack| stack.pop()) {
+            Some(model) => Want::ViewNames { model, names },
+            None => Want::Variables(names),
+        };
+        return Some(Request { want, range, prefix });
+    }
+    let mut stack = stack?;
+    let mut model = stack.pop()?;
+    if chain[0] == "parent" {
+        model = stack.pop()?;
+        chain.remove(0);
+    }
+    for field in &chain {
+        model = comodel_name(session, current, &model, field)?;
+    }
+    Some(Request { want: Want::Field { model }, range, prefix })
 }
 
 /// The completion in the domain of a `<filter>` or `<field>` of a view: the field paths of the
@@ -705,7 +786,7 @@ fn model_name_of(session: &SessionInfo, symbol: SymbolKey) -> Option<String> {
 }
 
 /// The model the relational field `field` of `model` points to.
-fn comodel_name(session: &mut SessionInfo, current: ModuleKey, model: &str, field: &str) -> Option<String> {
+pub(crate) fn comodel_name(session: &mut SessionInfo, current: ModuleKey, model: &str, field: &str) -> Option<String> {
     let main = FeaturesUtils::model_main_symbol(session, model, Some(current))?;
     let comodel = FeaturesUtils::comodel_of_field(session, main, Some(current), field)?;
     model_name_of(session, comodel)
@@ -729,9 +810,16 @@ pub(crate) fn lookup_xml_id(session: &SessionInfo, current: ModuleKey, xml_id: &
 /// the view, then the comodel of each field the caret is nested in (the sub-view of a x2many, or
 /// what is inserted `inside` a field of an inheriting view).
 fn arch_model(session: &mut SessionInfo, current: ModuleKey, ancestors: &[Elem]) -> Option<String> {
+    arch_model_stack(session, current, ancestors)?.pop()
+}
+
+/// The models of the arch around the caret, outermost first: the model of the view, then the
+/// comodel of each field the caret is nested in. The one before the last is `parent`.
+fn arch_model_stack(session: &mut SessionInfo, current: ModuleKey, ancestors: &[Elem]) -> Option<Vec<String>> {
     let arch = arch_index(ancestors)?;
     let record = ancestors[..arch].iter().rev().find(|elem| elem.name == "record")?;
     let mut model = view_model_of_record(session, current, record)?;
+    let mut stack = vec![model.clone()];
     for elem in &ancestors[arch + 1..] {
         if elem.name != "field" {
             continue;
@@ -742,9 +830,10 @@ fn arch_model(session: &mut SessionInfo, current: ModuleKey, ancestors: &[Elem])
         };
         if nested {
             model = comodel_name(session, current, &model, elem.attr("name")?)?;
+            stack.push(model.clone());
         }
     }
-    Some(model)
+    Some(stack)
 }
 
 /// The model a view record targets: its `model`, else the one of the view it inherits.

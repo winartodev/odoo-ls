@@ -9,7 +9,7 @@ use crate::{
             symbol_keys::{ModuleKey, SourceFileKey, SymbolKey, XmlId},
         },
     },
-    features::{features_utils::FeaturesUtils, xml_semantic_tokens::XmlSemanticTokens},
+    features::{features_utils::FeaturesUtils, xml_expr_navigation, xml_semantic_tokens::XmlSemanticTokens},
     threads::SessionInfo,
 };
 use roxmltree::{Attribute, Node};
@@ -50,6 +50,10 @@ impl XmlAstUtils {
             XmlAstUtils::scan_format_xml_id_under_cursor(session, node, offset, from_module, results, on_dep_only);
             XmlAstUtils::scan_eval_ref_under_cursor(session, node, offset, from_module, results, on_dep_only);
             XmlAstUtils::scan_domain_under_cursor(session, node, offset, from_module, scope, results, on_dep_only);
+            if let Some(module) = from_module {
+                xml_expr_navigation::at_modifier(session, node, offset, module, on_dep_only, results);
+                xml_expr_navigation::at_qweb(session, node, offset, module, on_dep_only, results);
+            }
             match node.tag_name().name()  {
                 "record" => {
                     XmlAstUtils::visit_record(session, node, offset, from_module, scope, results, on_dep_only);
@@ -266,7 +270,7 @@ impl XmlAstUtils {
 
     fn visit_text(session: &mut SessionInfo, node: &Node, offset: usize, from_module: Option<ModuleKey>, scope: XmlScope, results: &mut (Vec<SymbolKey>, Option<Range<usize>>), on_dep_only: bool) {
         if node.range().start <= offset && node.range().end >= offset {
-            let (Some(_model), Some(field)) = (
+            let (Some(model), Some(field)) = (
                 scope.record_model.filter(|m| !m.is_empty()),
                 scope.field_name.filter(|f| !f.is_empty()),
             ) else {
@@ -274,6 +278,8 @@ impl XmlAstUtils {
             };
             if field == "model" || field == "res_model" { //do not check model, let's assume it will contains a model name
                 XmlAstUtils::add_model_result(session, node, from_module, results, on_dep_only);
+            } else if let Some(module) = from_module {
+                xml_expr_navigation::at_text(session, node, offset, module, on_dep_only, model, field, results);
             }
         }
     }

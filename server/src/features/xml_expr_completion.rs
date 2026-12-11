@@ -30,7 +30,7 @@ fn is_word_byte(byte: u8) -> bool {
 }
 
 /// Is the caret inside a string literal of the text before it?
-fn in_string(before: &str) -> bool {
+pub fn in_string(before: &str) -> bool {
     let plain = before.replace("&quot;", "\"").replace("&apos;", "'");
     plain.matches('\'').count() % 2 == 1 || plain.matches('"').count() % 2 == 1
 }
@@ -61,6 +61,27 @@ pub fn complete_text(session: &SessionInfo, text: &str, offset: usize, run_start
     if in_string(before) {
         return None;
     }
+    let (range, prefix, mut chain) = word_at(text, run_start, offset)?;
+    if chain.is_empty() {
+        let mut names = xml_eval_context::offered_variables(session, context).map(|variable| (variable.name.to_string(), variable.detail.to_string())).collect::<Vec<_>>();
+        names.extend(["True", "False", "None"].map(|name| (name.to_string(), String::new())));
+        return Some(ExprCompletion { want: ExprWant::Variables(names), range, prefix });
+    }
+    let base = context.variables.iter().find(|variable| variable.name == chain[0])?;
+    if matches!(base.model, ModelSource::None) {
+        return None;
+    }
+    Some(ExprCompletion {
+        want: ExprWant::Fields { source: base.model, chain: chain.split_off(1) },
+        range,
+        prefix,
+    })
+}
+
+/// The word under the caret at `offset`, for an expression that starts at `run_start`: the bytes it
+/// covers (all of the word, also after the caret), the part typed before the caret, and the words
+/// of the chain written before it (`a.b.` gives `a`, `b`). `None` for a dot with no word before it.
+pub fn word_at(text: &str, run_start: usize, offset: usize) -> Option<(Range<usize>, String, Vec<String>)> {
     let bytes = text.as_bytes();
     let mut start = offset;
     while start > run_start && is_word_byte(bytes[start - 1]) {
@@ -85,20 +106,6 @@ pub fn complete_text(session: &SessionInfo, text: &str, offset: usize, run_start
         chain.push(text[word_start..word_end].to_string());
         pos = word_start;
     }
-    let prefix = text[start..offset].to_string();
-    if chain.is_empty() {
-        let mut names = xml_eval_context::offered_variables(session, context).map(|variable| (variable.name.to_string(), variable.detail.to_string())).collect::<Vec<_>>();
-        names.extend(["True", "False", "None"].map(|name| (name.to_string(), String::new())));
-        return Some(ExprCompletion { want: ExprWant::Variables(names), range: start..end, prefix });
-    }
     chain.reverse();
-    let base = context.variables.iter().find(|variable| variable.name == chain[0])?;
-    if matches!(base.model, ModelSource::None) {
-        return None;
-    }
-    Some(ExprCompletion {
-        want: ExprWant::Fields { source: base.model, chain: chain.split_off(1) },
-        range: start..end,
-        prefix,
-    })
+    Some((start..end, text[start..offset].to_string(), chain))
 }

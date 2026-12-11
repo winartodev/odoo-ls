@@ -1,0 +1,80 @@
+<odoo>
+    <record id="view_ec_group_form" model="ir.ui.view">
+        <field name="name">ec.group.form</field>
+        <field name="model">res.groups</field>
+        <field name="arch" type="xml">
+            <form>
+                <field name="name" invisible="context.get('x') and uid == 1"/>
+                <field name="comment" readonly="current_company_id == 1 or name == 'x'"/>
+                <field name="full_name" required="[x for x in allowed_company_ids if x &gt; share]"/>
+                <field name="sequence" invisible="active_id"/>
+                <field name="privilege_id" required="lang == 'en'"/>
+                <field name="api_key_duration" column_invisible="tz"/>
+                <field name="name" invisible="nme or comment"/>
+                <field name="name" invisible="parent.name or id"/>
+                <field name="name" invisible="not user_ids.login or comment"/>
+                <field name="name" decoration-danger="typo_field and sequence"/>
+                <field name="name" invisible="name ==  "/>
+                <field name="model_access">
+                    <list>
+                        <field name="name" invisible="parent.comment or active_id"/>
+                    </list>
+                </field>
+            </form>
+        </field>
+    </record>
+    <record id="view_ec_group_list" model="ir.ui.view">
+        <field name="name">ec.group.list</field>
+        <field name="model">res.groups</field>
+        <field name="arch" type="xml">
+            <list>
+                <header>
+                    <button name="x" type="object" invisible="header_typo"/>
+                </header>
+                <groupby name="privilege_id">
+                    <field name="name" invisible="groupby_typo"/>
+                </groupby>
+                <field name="name" invisible="comment and list_typo"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_ec_group_form_inherit" model="ir.ui.view">
+        <field name="name">ec.group.form.inherit</field>
+        <field name="inherit_id" ref="module_eval_context.view_ec_group_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='comment']" position="attributes">
+                <attribute name="invisible">inherited_typo</attribute>
+            </xpath>
+            <field name="share" position="attributes">
+                <attribute name="readonly">share and uid</attribute>
+            </field>
+            <xpath expr="//field[@name='model_access']/list/field[@name='name']" position="attributes">
+                <attribute name="invisible">sub_view_typo</attribute>
+            </xpath>
+            <xpath expr="//list/field[@name='name']" position="attributes">
+                <attribute name="invisible">sub_view_typo_2</attribute>
+            </xpath>
+            <xpath expr="//field[@name='nothing_here']" position="after">
+                <field name="name" invisible="unreachable_typo"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_ec_unknown_model" model="ir.ui.view">
+        <field name="name">ec.unknown.form</field>
+        <field name="model">no.such.model</field>
+        <field name="arch" type="xml">
+            <form>
+                <field name="name" invisible="whatever_name"/>
+            </form>
+        </field>
+    </record>
+    <record id="view_ec_expr_model" model="ir.ui.view">
+        <field name="name">ec.expr.form</field>
+        <field name="model" eval="'res.groups'"/>
+        <field name="arch" type="xml">
+            <form>
+                <field name="name" invisible="eval_model_name"/>
+            </form>
+        </field>
+    </record>
+</odoo>

@@ -154,7 +154,7 @@ impl XmlSemanticTokens {
     /// Whether what an `<xpath>` of an inheriting arch contains still reads the fields of the
     /// model of the view. It does not when the target is inside the sub-view of a field (a
     /// predicate on a field followed by a path), nor when something is inserted `inside` a field.
-    fn xpath_keeps_model(node: &Node) -> bool {
+    pub(crate) fn xpath_keeps_model(node: &Node) -> bool {
         let Some(expr) = node.attribute("expr") else { return true };
         let Some(field_at) = expr.find("field[") else { return true };
         let rest = &expr[field_at..];
@@ -166,7 +166,7 @@ impl XmlSemanticTokens {
 
     /// An element positioned `inside` a field, or without position, adds its children to the
     /// sub-view of that field; the other positions work on the field itself.
-    fn position_keeps_model(node: &Node) -> bool {
+    pub(crate) fn position_keeps_model(node: &Node) -> bool {
         matches!(node.attribute("position"), Some("attributes" | "before" | "after" | "replace"))
     }
 

@@ -38,6 +38,7 @@ pub enum ConfigKey {
     DisableSemanticTokensJavascript,
     DisableSemanticTokensXml,
     DisableSemanticTokensCsv,
+    CodeLens,
 }
 
 pub(super) fn specs() -> Vec<FieldSpec> {
@@ -119,6 +120,8 @@ pub(super) fn specs() -> Vec<FieldSpec> {
         FieldSpec::new(DisableSemanticTokensXml, "disable_semantic_tokens_xml", Bool)
             .default(ConfigValue::bool(false)),
         FieldSpec::new(DisableSemanticTokensCsv, "disable_semantic_tokens_csv", Bool)
+            .default(ConfigValue::bool(false)),
+        FieldSpec::new(CodeLens, "code_lens", Bool)
             .default(ConfigValue::bool(false)),
     ]
 }

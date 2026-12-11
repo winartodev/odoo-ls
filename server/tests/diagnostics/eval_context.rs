@@ -127,3 +127,46 @@ fn test_text_contexts_diagnostics() {
     assert_eq!(names_on(diags, &file, "Free text with record"), vec!["record"]);
     assert_eq!(names_on(diags, &file, "ctx.get('lang')"), vec!["lng"]);
 }
+
+/// 11f: names of the modifiers of a view that are neither a field of the model nor a variable of
+/// the context (AC3, AC5, AC8), also in `<attribute>` of an inheriting view.
+#[test]
+fn test_view_modifier_diagnostics() {
+    let (mut odoo, config) = setup_server(true);
+    let mut session = create_init_session(&mut odoo, config);
+    let file = addon_file("module_eval_context", "views.xml");
+    let diagnostics = get_diagnostics_for_paths(&mut session, std::slice::from_ref(&file));
+    let diags = diagnostics.get(&file).expect("views.xml was validated");
+    let none: Vec<String> = vec![];
+
+    // Variables of the context, fields (also on the other side of an operator), a comprehension
+    for pattern in ["context.get('x')", "current_company_id == 1", "allowed_company_ids if x", "parent.name or id", "share and uid"] {
+        assert_eq!(names_on(diags, &file, pattern), none, "{pattern}: {diags:?}");
+    }
+    // AC8: `active_id`, `lang` and `tz` are not variables of a modifier (res.groups has no field of those names)
+    assert_eq!(names_on(diags, &file, "name=\"sequence\" invisible=\"active_id\""), vec!["active_id"]);
+    assert_eq!(names_on(diags, &file, "lang == 'en'"), vec!["lang"]);
+    assert_eq!(names_on(diags, &file, "column_invisible=\"tz\""), vec!["tz"]);
+    assert_eq!(names_on(diags, &file, "nme or comment"), vec!["nme"]);
+    assert_eq!(names_on(diags, &file, "typo_field"), vec!["typo_field"]);
+    let line = line_of(&file, "nme or comment");
+    let found = on_line(diags, line, "OLS05078");
+    assert_eq!(found[0].severity, Some(DiagnosticSeverity::WARNING));
+    // The sub-view of a field reads another model: nothing is said about it
+    assert_eq!(names_on(diags, &file, "parent.comment or active_id"), none);
+    // An expression that does not parse
+    assert_eq!(names_on(diags, &file, "name ==  "), none);
+    // An inheriting view takes the model of its parent
+    assert_eq!(names_on(diags, &file, "inherited_typo"), vec!["inherited_typo"]);
+    // A locator that designates the sub-view of a field, or nothing readable: no certainty, no report
+    assert_eq!(names_on(diags, &file, "sub_view_typo<"), none);
+    assert_eq!(names_on(diags, &file, "sub_view_typo_2"), none);
+    assert_eq!(names_on(diags, &file, "unreachable_typo"), none);
+    // The list header and the group-by rows of a list are not about the model of the view
+    assert_eq!(names_on(diags, &file, "header_typo"), none);
+    assert_eq!(names_on(diags, &file, "groupby_typo"), none);
+    assert_eq!(names_on(diags, &file, "comment and list_typo"), vec!["list_typo"]);
+    // AC5: no model, or a model that is not written as text
+    assert_eq!(names_on(diags, &file, "whatever_name"), none);
+    assert_eq!(names_on(diags, &file, "eval_model_name"), none);
+}

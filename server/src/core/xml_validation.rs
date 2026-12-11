@@ -1,4 +1,5 @@
 use crate::features::xml_view_inherit;
+use crate::features::xml_view_modifiers;
 use crate::{constants::BuildStatus, core::{entry_point::EntryPointMgr, file_mgr::{FileInfo, FileMgr}, model::ModelKey, odoo::SyncOdoo, symbols::{ModuleSymbol, storage::xml::xml_field_symbol::XmlFieldName}}, utils::{HashMap, HashSet}};
 
 use lsp_types::{Diagnostic, Position, Range};
@@ -74,6 +75,7 @@ impl XmlValidator {
             && let Some(text) = session.file_mgr()[file_info].file_info_ast.text_document.as_ref().map(|td| td.contents().to_string())
         {
             diagnostics.extend(xml_eval_context::validate_expressions(session, self.xml_symbol, &text));
+            diagnostics.extend(xml_view_modifiers::validate(session, self.module, &text));
         }
         session.file_mgr_mut()[file_info].replace_diagnostics(DiagnosticSource::XML_VALIDATION, diagnostics);
         FileInfo::publish_diagnostics(session, file_info);

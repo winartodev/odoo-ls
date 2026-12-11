@@ -241,6 +241,8 @@ static SERVER_CODE: TextContext = TextContext {
         var("_logger", "logger"),
         from_module("json", "module", "base_automation"),
         from_module("payload", "dict", "base_automation"),
+        // `website` adds the request (and its own `json`)
+        from_module("request", "request", "website"),
     ],
     loose: &[],
     syntax: TextSyntax::Statements,
@@ -289,6 +291,18 @@ const SAFE_BUILTINS: [&str; 36] = [
 /// The fields of `mail.template` that are rendered as an inline template.
 fn is_mail_inline_field(field: &str) -> bool {
     matches!(field, "subject" | "email_from" | "email_to" | "email_cc" | "reply_to" | "partner_to" | "lang" | "scheduled_date")
+}
+
+/// The QWeb attributes whose value is a Python expression (`t-attf-*` is a format string, `t-set`
+/// and `t-as` name a variable).
+pub fn is_qweb_expression_attribute(name: &str) -> bool {
+    matches!(name, "t-if" | "t-elif" | "t-out" | "t-esc" | "t-raw" | "t-foreach" | "t-value" | "t-options" | "t-att")
+        || name.starts_with("t-att-")
+}
+
+/// The context of the QWeb of the `body_html` of a mail template: the one of its inline fields.
+pub fn qweb_context() -> &'static TextContext {
+    &MAIL_INLINE
 }
 
 /// The evaluation context of the text of the field `field` of a record of `model`.
@@ -344,6 +358,15 @@ pub fn inline_expressions(text: &str) -> Vec<Range<usize>> {
 pub const VIEW_EXPRESSION_VARIABLES: [&str; 20] = [
     "self", "uid", "context", "context_today", "allowed_company_ids", "current_company_id", "time", "datetime",
     "relativedelta", "current_date", "today", "now", "abs", "len", "bool", "float", "str", "unicode", "set", "parent",
+];
+
+/// The variables of a modifier offered by completion, with their type: the ones of
+/// `VIEW_EXPRESSION_VARIABLES` that are not builtins. `self` is for search views and `parent` for
+/// the sub-view of a field: the caller adds them where they exist.
+pub const VIEW_CONTEXT_VARIABLES: [(&str, &str); 11] = [
+    ("context", "dict"), ("uid", "int"), ("allowed_company_ids", "list[int]"), ("current_company_id", "int"),
+    ("context_today", "function"), ("today", "str"), ("current_date", "str"), ("now", "str"), ("time", "module"),
+    ("datetime", "module"), ("relativedelta", "class"),
 ];
 
 /// Names that are read in `source` and are neither bound by it (comprehension, lambda, walrus,
@@ -493,7 +516,7 @@ pub fn validate_expressions(session: &mut SessionInfo, file: XmlFileKey, text: &
     diagnostics
 }
 
-fn byte_range(range: &Range<usize>) -> LspRange {
+pub fn byte_range(range: &Range<usize>) -> LspRange {
     LspRange { start: Position::new(range.start as u32, 0), end: Position::new(range.end as u32, 0) }
 }
 
